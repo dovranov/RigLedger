@@ -1,0 +1,559 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.LocalShipping
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.auth.signOutUser
+import com.example.data.Expense
+import com.example.data.ExpenseCategory
+import com.example.data.FleetRepository
+import com.example.data.RecurringBill
+import com.example.data.Truck
+import com.example.ui.bills.BillsScreen
+import com.example.ui.dashboard.OverviewScreen
+import com.example.ui.expenses.ExpensesLedgerScreen
+import com.example.ui.fleet.FleetScreen
+import com.example.ui.sheets.BillFormSheet
+import com.example.ui.sheets.ExpenseFormSheet
+import com.example.ui.sheets.TruckFormSheet
+import com.example.viewmodel.FleetViewModel
+import com.example.viewmodel.UiState
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestore
+
+enum class MainTab(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+) {
+    OVERVIEW("overview", R.string.nav_overview, Icons.Rounded.Dashboard, Icons.Outlined.Dashboard),
+    EXPENSES("expenses", R.string.nav_expenses, Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong),
+    BILLS("bills", R.string.nav_bills, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
+    FLEET("fleet", R.string.nav_fleet, Icons.Rounded.LocalShipping, Icons.Outlined.LocalShipping),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainShell(
+    currentUser: FirebaseUser,
+    onSignedOut: () -> Unit,
+) {
+    val currentUserId = currentUser.uid
+    val viewModel: FleetViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                FleetViewModel(FleetRepository(db), currentUserId)
+            }
+        }
+    )
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var selectedTab by rememberSaveable { mutableStateOf(MainTab.OVERVIEW) }
+    var showAccountDialog by remember { mutableStateOf(false) }
+
+    // Modal sheet states
+    var showExpenseSheet by remember { mutableStateOf(false) }
+    var editingExpense by remember { mutableStateOf<Expense?>(null) }
+    var presetExpenseCategory by remember { mutableStateOf(ExpenseCategory.FUEL) }
+    var presetExpenseTruckId by remember { mutableStateOf<String?>(null) }
+
+    var showTruckSheet by remember { mutableStateOf(false) }
+    var editingTruck by remember { mutableStateOf<Truck?>(null) }
+
+    var showBillSheet by remember { mutableStateOf(false) }
+    var editingBill by remember { mutableStateOf<RecurringBill?>(null) }
+
+    LaunchedEffect(snackbarMessage) {
+        snackbarMessage?.let { message ->
+            snackbarHostState.showSnackbar(message)
+            viewModel.clearSnackbar()
+        }
+    }
+
+    // Return to Overview tab on system back press from secondary tabs
+    BackHandler(enabled = selectedTab != MainTab.OVERVIEW) {
+        selectedTab = MainTab.OVERVIEW
+    }
+
+    val openNewExpense: (ExpenseCategory, String?) -> Unit = { cat, truckId ->
+        editingExpense = null
+        presetExpenseCategory = cat
+        presetExpenseTruckId = truckId
+        showExpenseSheet = true
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (useNavRail) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxHeight(),
+                ) {
+                    Spacer(Modifier.height(16.dp))
+                    MainTab.entries.forEach { tab ->
+                        val selected = selectedTab == tab
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { selectedTab = tab },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = stringResource(tab.labelRes),
+                                )
+                            },
+                            label = { Text(stringResource(tab.labelRes)) },
+                            modifier = Modifier.testTag("nav_rail_${tab.route}"),
+                        )
+                    }
+                }
+            }
+
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            titleContentColor = MaterialTheme.colorScheme.onBackground,
+                        ),
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocalShipping,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = stringResource(selectedTab.labelRes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { showAccountDialog = true },
+                                modifier = Modifier.testTag("account_menu_button"),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val initial = currentUser.displayName?.firstOrNull()?.uppercaseChar()
+                                        ?: currentUser.email?.firstOrNull()?.uppercaseChar()
+                                    if (initial != null) {
+                                        Text(
+                                            text = initial.toString(),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AccountCircle,
+                                            contentDescription = stringResource(R.string.cd_account_menu),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                },
+                bottomBar = {
+                    if (!useNavRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                        ) {
+                            MainTab.entries.forEach { tab ->
+                                val selected = selectedTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { selectedTab = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes),
+                                        )
+                                    },
+                                    label = { Text(stringResource(tab.labelRes)) },
+                                    modifier = Modifier.testTag("nav_bar_${tab.route}"),
+                                )
+                            }
+                        }
+                    }
+                },
+                floatingActionButton = {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            when (selectedTab) {
+                                MainTab.BILLS -> {
+                                    editingBill = null
+                                    showBillSheet = true
+                                }
+                                MainTab.FLEET -> {
+                                    editingTruck = null
+                                    showTruckSheet = true
+                                }
+                                else -> openNewExpense(ExpenseCategory.FUEL, null)
+                            }
+                        },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                        text = {
+                            Text(
+                                text = when (selectedTab) {
+                                    MainTab.BILLS -> stringResource(R.string.action_add_bill)
+                                    MainTab.FLEET -> stringResource(R.string.action_add_truck)
+                                    else -> stringResource(R.string.action_log_expense)
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        modifier = Modifier.testTag("fab_primary_action"),
+                    )
+                },
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    when (val state = uiState) {
+                        is UiState.Loading -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                CircularProgressIndicator()
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = "Syncing your fleet ledger…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        is UiState.Error -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    text = "Unable to load ledger",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = state.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        is UiState.Success -> {
+                            val data = state.data
+                            when (selectedTab) {
+                                MainTab.OVERVIEW -> OverviewScreen(
+                                    data = data,
+                                    onPreviousMonth = viewModel::selectPreviousMonth,
+                                    onNextMonth = viewModel::selectNextMonth,
+                                    onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectTruckFilter = viewModel::selectTruckFilter,
+                                    onQuickAddCategory = { cat -> openNewExpense(cat, data.selectedTruckId) },
+                                    onExpenseClick = { expense ->
+                                        editingExpense = expense
+                                        showExpenseSheet = true
+                                    },
+                                    onLogBillPaid = { bill -> viewModel.logBillPaid(bill, data.trucks) },
+                                    onOpenAllExpenses = { selectedTab = MainTab.EXPENSES },
+                                    onOpenBills = { selectedTab = MainTab.BILLS },
+                                    onOpenAddExpense = { openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId) },
+                                )
+
+                                MainTab.EXPENSES -> ExpensesLedgerScreen(
+                                    data = data,
+                                    onPreviousMonth = viewModel::selectPreviousMonth,
+                                    onNextMonth = viewModel::selectNextMonth,
+                                    onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectTruckFilter = viewModel::selectTruckFilter,
+                                    onSelectCategoryFilter = viewModel::selectCategoryFilter,
+                                    onSearchQueryChange = viewModel::updateSearchQuery,
+                                    onExpenseClick = { expense ->
+                                        editingExpense = expense
+                                        showExpenseSheet = true
+                                    },
+                                    onAddExpenseClick = {
+                                        openNewExpense(
+                                            data.selectedCategory ?: ExpenseCategory.FUEL,
+                                            data.selectedTruckId,
+                                        )
+                                    },
+                                )
+
+                                MainTab.BILLS -> BillsScreen(
+                                    data = data,
+                                    onAddBillClick = {
+                                        editingBill = null
+                                        showBillSheet = true
+                                    },
+                                    onEditBillClick = { bill ->
+                                        editingBill = bill
+                                        showBillSheet = true
+                                    },
+                                    onLogBillPaid = { bill -> viewModel.logBillPaid(bill, data.trucks) },
+                                )
+
+                                MainTab.FLEET -> FleetScreen(
+                                    data = data,
+                                    onAddTruckClick = {
+                                        editingTruck = null
+                                        showTruckSheet = true
+                                    },
+                                    onEditTruckClick = { truck ->
+                                        editingTruck = truck
+                                        showTruckSheet = true
+                                    },
+                                    onUpdateOdometer = viewModel::updateTruckOdometer,
+                                    onLogExpenseForTruck = { truck ->
+                                        openNewExpense(ExpenseCategory.FUEL, truck.id)
+                                    },
+                                )
+                            }
+
+                            // Sheets
+                            if (showExpenseSheet) {
+                                ExpenseFormSheet(
+                                    existingExpense = editingExpense,
+                                    initialCategory = presetExpenseCategory,
+                                    initialTruckId = presetExpenseTruckId,
+                                    trucks = data.trucks,
+                                    isSaving = isSaving,
+                                    onDismiss = { showExpenseSheet = false },
+                                    onSave = { expense, isEdit ->
+                                        viewModel.saveExpense(expense, isEdit) {
+                                            showExpenseSheet = false
+                                        }
+                                    },
+                                    onDelete = { expenseId ->
+                                        viewModel.deleteExpense(expenseId) {
+                                            showExpenseSheet = false
+                                        }
+                                    },
+                                )
+                            }
+
+                            if (showTruckSheet) {
+                                TruckFormSheet(
+                                    existingTruck = editingTruck,
+                                    isSaving = isSaving,
+                                    onDismiss = { showTruckSheet = false },
+                                    onSave = { truck, isEdit ->
+                                        viewModel.saveTruck(truck, isEdit) {
+                                            showTruckSheet = false
+                                        }
+                                    },
+                                    onDelete = { truckId ->
+                                        viewModel.deleteTruck(truckId) {
+                                            showTruckSheet = false
+                                        }
+                                    },
+                                )
+                            }
+
+                            if (showBillSheet) {
+                                BillFormSheet(
+                                    existingBill = editingBill,
+                                    trucks = data.trucks,
+                                    isSaving = isSaving,
+                                    onDismiss = { showBillSheet = false },
+                                    onSave = { bill, isEdit ->
+                                        viewModel.saveRecurringBill(bill, isEdit) {
+                                            showBillSheet = false
+                                        }
+                                    },
+                                    onDelete = { billId ->
+                                        viewModel.deleteRecurringBill(billId) {
+                                            showBillSheet = false
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { showAccountDialog = false },
+            title = { Text("Account") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    currentUser.displayName?.takeIf { it.isNotBlank() }?.let {
+                        Text(text = it, style = MaterialTheme.typography.titleMedium)
+                    }
+                    currentUser.email?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Your trucks, expenses, and recurring monthly bills are securely synced to this Google account.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAccountDialog = false
+                        signOutUser(
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            onSignOutComplete = onSignedOut,
+                        )
+                    },
+                    modifier = Modifier.testTag("confirm_sign_out_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.sign_out))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAccountDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+}

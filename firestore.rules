@@ -1,0 +1,387 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(cat) {
+      return cat is string &&
+        cat.size() >= 1 &&
+        cat.size() <= 32 &&
+        cat in [
+          'FUEL',
+          'MONTHLY_PAYMENT',
+          'REPAIRS',
+          'MAINTENANCE',
+          'TIRES',
+          'INSURANCE',
+          'TOLLS_SCALES',
+          'PERMITS_TAXES',
+          'PARKING_LUMPER',
+          'DISPATCH_SOFTWARE',
+          'DRIVER_LODGING',
+          'OTHER'
+        ];
+    }
+
+    function isValidPaymentMethod(method) {
+      return method is string &&
+        method.size() >= 1 &&
+        method.size() <= 24 &&
+        method in [
+          'FUEL_CARD',
+          'CREDIT_CARD',
+          'DEBIT_CARD',
+          'BANK_ACH',
+          'CASH',
+          'CHECK',
+          'OTHER'
+        ];
+    }
+
+    function isValidFrequency(freq) {
+      return freq is string &&
+        freq.size() >= 1 &&
+        freq.size() <= 16 &&
+        freq in ['MONTHLY', 'QUARTERLY', 'ANNUAL', 'WEEKLY'];
+    }
+
+    function truckExistsOrGeneral(userId, truckId) {
+      return truckId == 'FLEET_GENERAL' ||
+        exists(/databases/$(database)/documents/users/$(userId)/trucks/$(truckId));
+    }
+
+    // Validation Blueprint: Truck
+    function isValidTruck(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 60 &&
+        (!('make' in data) || data.make == null || (data.make is string && data.make.size() <= 40)) &&
+        (!('model' in data) || data.model == null || (data.model is string && data.model.size() <= 40)) &&
+        (!('year' in data) || data.year == null || (data.year is int && data.year >= 1950 && data.year <= 2100)) &&
+        (!('unitNumber' in data) || data.unitNumber == null || (data.unitNumber is string && data.unitNumber.size() <= 24)) &&
+        (!('plateNumber' in data) || data.plateNumber == null || (data.plateNumber is string && data.plateNumber.size() <= 24)) &&
+        (!('vin' in data) || data.vin == null || (data.vin is string && data.vin.size() <= 32)) &&
+        data.odometerMiles is int &&
+        data.odometerMiles >= 0 &&
+        data.odometerMiles <= 5000000 &&
+        data.monthlyPaymentCents is int &&
+        data.monthlyPaymentCents >= 0 &&
+        data.monthlyPaymentCents <= 100000000 &&
+        data.monthlyInsuranceCents is int &&
+        data.monthlyInsuranceCents >= 0 &&
+        data.monthlyInsuranceCents <= 100000000 &&
+        (!('fuelTankGallons' in data) || data.fuelTankGallons == null || (data.fuelTankGallons is number && data.fuelTankGallons >= 0 && data.fuelTankGallons <= 1000)) &&
+        data.archived is bool &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Validation Blueprint: Expense
+    function isValidExpense(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        isValidId(data.truckId) &&
+        data.truckName is string &&
+        data.truckName.size() >= 1 &&
+        data.truckName.size() <= 80 &&
+        isValidCategory(data.category) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 100 &&
+        data.amountCents is int &&
+        data.amountCents >= 1 &&
+        data.amountCents <= 1000000000 &&
+        data.expenseDateMillis is int &&
+        data.expenseDateMillis > 0 &&
+        data.expenseDateMillis <= 4102444800000 &&
+        (!('vendor' in data) || data.vendor == null || (data.vendor is string && data.vendor.size() <= 80)) &&
+        (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 400)) &&
+        isValidPaymentMethod(data.paymentMethod) &&
+        data.recurring is bool &&
+        data.taxDeductible is bool &&
+        (!('gallons' in data) || data.gallons == null || (data.gallons is number && data.gallons >= 0 && data.gallons <= 10000)) &&
+        (!('odometerMiles' in data) || data.odometerMiles == null || (data.odometerMiles is int && data.odometerMiles >= 0 && data.odometerMiles <= 5000000)) &&
+        (!('stateCode' in data) || data.stateCode == null || (data.stateCode is string && data.stateCode.size() <= 10)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Validation Blueprint: RecurringBill
+    function isValidRecurringBill(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        isValidId(data.truckId) &&
+        data.truckName is string &&
+        data.truckName.size() >= 1 &&
+        data.truckName.size() <= 80 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 80 &&
+        isValidCategory(data.category) &&
+        data.amountCents is int &&
+        data.amountCents >= 1 &&
+        data.amountCents <= 1000000000 &&
+        data.dueDayOfMonth is int &&
+        data.dueDayOfMonth >= 1 &&
+        data.dueDayOfMonth <= 31 &&
+        isValidFrequency(data.frequency) &&
+        (!('vendor' in data) || data.vendor == null || (data.vendor is string && data.vendor.size() <= 80)) &&
+        (!('lastPaidMonthKey' in data) || data.lastPaidMonthKey == null || (data.lastPaidMonthKey is string && data.lastPaidMonthKey.size() <= 10)) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // User-scoped collections
+    match /users/{userId} {
+      // Fleet Trucks
+      match /trucks/{truckId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(truckId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(truckId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'name',
+            'odometerMiles',
+            'monthlyPaymentCents',
+            'monthlyInsuranceCents',
+            'archived',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'name',
+            'make',
+            'model',
+            'year',
+            'unitNumber',
+            'plateNumber',
+            'vin',
+            'odometerMiles',
+            'monthlyPaymentCents',
+            'monthlyInsuranceCents',
+            'fuelTankGallons',
+            'archived',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidTruck(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(truckId) &&
+          isValidTruck(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Edit full truck profile
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'make',
+              'model',
+              'year',
+              'unitNumber',
+              'plateNumber',
+              'vin',
+              'odometerMiles',
+              'monthlyPaymentCents',
+              'monthlyInsuranceCents',
+              'fuelTankGallons',
+              'archived',
+              'updatedAt'
+            ]) ||
+            // Action: Quick odometer update
+            incoming().diff(existing()).affectedKeys().hasOnly(['odometerMiles', 'updatedAt']) ||
+            // Action: Archive or unarchive truck
+            incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt'])
+          );
+      }
+
+      // Expense Ledger
+      match /expenses/{expenseId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(expenseId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(expenseId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'truckId',
+            'truckName',
+            'category',
+            'title',
+            'amountCents',
+            'expenseDateMillis',
+            'paymentMethod',
+            'recurring',
+            'taxDeductible',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'truckId',
+            'truckName',
+            'category',
+            'title',
+            'amountCents',
+            'expenseDateMillis',
+            'vendor',
+            'notes',
+            'paymentMethod',
+            'recurring',
+            'taxDeductible',
+            'gallons',
+            'odometerMiles',
+            'stateCode',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidExpense(incoming(), userId) &&
+          truckExistsOrGeneral(userId, incoming().truckId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(expenseId) &&
+          isValidExpense(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Edit expense entry
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'truckId',
+              'truckName',
+              'category',
+              'title',
+              'amountCents',
+              'expenseDateMillis',
+              'vendor',
+              'notes',
+              'paymentMethod',
+              'recurring',
+              'taxDeductible',
+              'gallons',
+              'odometerMiles',
+              'stateCode',
+              'updatedAt'
+            ]) ||
+            // Action: Toggle tax deductible flag
+            incoming().diff(existing()).affectedKeys().hasOnly(['taxDeductible', 'updatedAt'])
+          ) &&
+          (
+            incoming().truckId == existing().truckId ||
+            truckExistsOrGeneral(userId, incoming().truckId)
+          );
+      }
+
+      // Recurring Monthly & Periodic Bills
+      match /recurring_bills/{billId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(billId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(billId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'truckId',
+            'truckName',
+            'title',
+            'category',
+            'amountCents',
+            'dueDayOfMonth',
+            'frequency',
+            'active',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'truckId',
+            'truckName',
+            'title',
+            'category',
+            'amountCents',
+            'dueDayOfMonth',
+            'frequency',
+            'vendor',
+            'lastPaidMonthKey',
+            'active',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidRecurringBill(incoming(), userId) &&
+          truckExistsOrGeneral(userId, incoming().truckId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(billId) &&
+          isValidRecurringBill(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Edit recurring bill details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'truckId',
+              'truckName',
+              'title',
+              'category',
+              'amountCents',
+              'dueDayOfMonth',
+              'frequency',
+              'vendor',
+              'lastPaidMonthKey',
+              'active',
+              'updatedAt'
+            ]) ||
+            // Action: Mark bill paid for a month
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastPaidMonthKey', 'updatedAt']) ||
+            // Action: Pause or resume recurring bill
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+          ) &&
+          (
+            incoming().truckId == existing().truckId ||
+            truckExistsOrGeneral(userId, incoming().truckId)
+          );
+      }
+    }
+  }
+}

@@ -1,0 +1,41 @@
+<resources>
+    <string name="app_name">RigLedger</string>
+    <string name="tagline">Fleet &amp; Truck Expense Ledger</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="signing_in">Signing in…</string>
+    <string name="sign_out">Sign out</string>
+    <string name="auth_hero_title">Every mile. Every dollar. Accounted for.</string>
+    <string name="auth_hero_subtitle">Track diesel fuel, monthly truck payments, repairs, tires, tolls, insurance, and tax-deductible costs across your fleet.</string>
+    <string name="auth_feature_fuel">Fuel &amp; IFTA Gallons</string>
+    <string name="auth_feature_payments">Monthly Truck Notes</string>
+    <string name="auth_feature_repairs">Repairs &amp; Cost Per Mile</string>
+    <string name="auth_cloud_note">Backed up securely to your Google account so your ledger stays safe across devices.</string>
+
+    <string name="nav_overview">Overview</string>
+    <string name="nav_expenses">Expenses</string>
+    <string name="nav_bills">Monthly Bills</string>
+    <string name="nav_fleet">My Fleet</string>
+
+    <string name="action_log_expense">Log Expense</string>
+    <string name="action_add_truck">Add Truck</string>
+    <string name="action_add_bill">Add Bill</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_log_paid">Log Paid</string>
+    <string name="action_paid_badge">Paid</string>
+
+    <string name="all_fleet">All Fleet</string>
+    <string name="all_time">All Time</string>
+    <string name="all_categories">All</string>
+
+    <string name="cd_auth_hero">Semi-truck driving down an open highway at sunset</string>
+    <string name="cd_empty_fleet">Parked semi-truck next to a diesel pump and dispatch clipboard</string>
+    <string name="cd_account_menu">Account menu</string>
+    <string name="cd_previous_month">Previous month</string>
+    <string name="cd_next_month">Next month</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_clear_search">Clear search</string>
+</resources>

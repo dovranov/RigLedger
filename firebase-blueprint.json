@@ -1,0 +1,311 @@
+{
+  "entities": {
+    "Truck": {
+      "title": "Truck",
+      "description": "A commercial truck or rig tracked in the user's fleet.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the truck (1-60 chars)."
+        },
+        "make": {
+          "type": "string",
+          "description": "Optional truck manufacturer (e.g., Freightliner, Kenworth, Peterbilt)."
+        },
+        "model": {
+          "type": "string",
+          "description": "Optional truck model (e.g., Cascadia 126, T680)."
+        },
+        "year": {
+          "type": "integer",
+          "description": "Optional model year (1950-2100)."
+        },
+        "unitNumber": {
+          "type": "string",
+          "description": "Optional fleet unit identifier (e.g., #104)."
+        },
+        "plateNumber": {
+          "type": "string",
+          "description": "Optional license plate number."
+        },
+        "vin": {
+          "type": "string",
+          "description": "Optional Vehicle Identification Number."
+        },
+        "odometerMiles": {
+          "type": "integer",
+          "description": "Current odometer reading in miles."
+        },
+        "monthlyPaymentCents": {
+          "type": "integer",
+          "description": "Standard monthly truck loan or lease payment in cents."
+        },
+        "monthlyInsuranceCents": {
+          "type": "integer",
+          "description": "Standard monthly insurance cost in cents."
+        },
+        "fuelTankGallons": {
+          "type": "number",
+          "description": "Optional fuel tank capacity in gallons."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether this truck is archived."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "odometerMiles",
+        "monthlyPaymentCents",
+        "monthlyInsuranceCents",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "An individual truck or fleet expense entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "truckId": {
+          "type": "string",
+          "description": "Associated truck document ID or FLEET_GENERAL."
+        },
+        "truckName": {
+          "type": "string",
+          "description": "Denormalized truck name for display."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "FUEL",
+            "MONTHLY_PAYMENT",
+            "REPAIRS",
+            "MAINTENANCE",
+            "TIRES",
+            "INSURANCE",
+            "TOLLS_SCALES",
+            "PERMITS_TAXES",
+            "PARKING_LUMPER",
+            "DISPATCH_SOFTWARE",
+            "DRIVER_LODGING",
+            "OTHER"
+          ],
+          "description": "Truck expense category."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short expense title or description (1-100 chars)."
+        },
+        "amountCents": {
+          "type": "integer",
+          "description": "Expense amount in US cents."
+        },
+        "expenseDateMillis": {
+          "type": "integer",
+          "description": "Expense date as UTC epoch milliseconds."
+        },
+        "vendor": {
+          "type": "string",
+          "description": "Optional merchant, truck stop, lender, or repair shop."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional notes, invoice number, or work order details."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": [
+            "FUEL_CARD",
+            "CREDIT_CARD",
+            "DEBIT_CARD",
+            "BANK_ACH",
+            "CASH",
+            "CHECK",
+            "OTHER"
+          ],
+          "description": "Method used to pay the expense."
+        },
+        "recurring": {
+          "type": "boolean",
+          "description": "Whether this expense is a recurring fixed cost."
+        },
+        "taxDeductible": {
+          "type": "boolean",
+          "description": "Whether this expense is marked tax deductible."
+        },
+        "gallons": {
+          "type": "number",
+          "description": "Optional fuel quantity in gallons for FUEL entries."
+        },
+        "odometerMiles": {
+          "type": "integer",
+          "description": "Optional odometer reading at time of expense."
+        },
+        "stateCode": {
+          "type": "string",
+          "description": "Optional two-letter state/province code for IFTA tracking."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "truckId",
+        "truckName",
+        "category",
+        "title",
+        "amountCents",
+        "expenseDateMillis",
+        "paymentMethod",
+        "recurring",
+        "taxDeductible",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RecurringBill": {
+      "title": "RecurringBill",
+      "description": "A scheduled monthly or periodic truck payment such as a truck note, trailer lease, insurance, or ELD subscription.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "truckId": {
+          "type": "string",
+          "description": "Associated truck document ID or FLEET_GENERAL."
+        },
+        "truckName": {
+          "type": "string",
+          "description": "Denormalized truck name."
+        },
+        "title": {
+          "type": "string",
+          "description": "Recurring bill title (e.g., Cascadia Truck Payment)."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "FUEL",
+            "MONTHLY_PAYMENT",
+            "REPAIRS",
+            "MAINTENANCE",
+            "TIRES",
+            "INSURANCE",
+            "TOLLS_SCALES",
+            "PERMITS_TAXES",
+            "PARKING_LUMPER",
+            "DISPATCH_SOFTWARE",
+            "DRIVER_LODGING",
+            "OTHER"
+          ],
+          "description": "Expense category when logged as paid."
+        },
+        "amountCents": {
+          "type": "integer",
+          "description": "Recurring bill amount in cents."
+        },
+        "dueDayOfMonth": {
+          "type": "integer",
+          "description": "Day of the month the payment is due (1-31)."
+        },
+        "frequency": {
+          "type": "string",
+          "enum": [
+            "MONTHLY",
+            "QUARTERLY",
+            "ANNUAL",
+            "WEEKLY"
+          ],
+          "description": "Billing cycle frequency."
+        },
+        "vendor": {
+          "type": "string",
+          "description": "Optional lender, insurer, or service provider."
+        },
+        "lastPaidMonthKey": {
+          "type": "string",
+          "description": "Optional YYYY-MM key indicating the last billing month logged as paid."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this recurring schedule is active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "truckId",
+        "truckName",
+        "title",
+        "category",
+        "amountCents",
+        "dueDayOfMonth",
+        "frequency",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/trucks/{truckId}": {
+      "schema": {
+        "$ref": "#/entities/Truck"
+      },
+      "description": "User-scoped fleet truck profiles."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/Expense"
+      },
+      "description": "User-scoped truck expense ledger entries."
+    },
+    "/users/{userId}/recurring_bills/{billId}": {
+      "schema": {
+        "$ref": "#/entities/RecurringBill"
+      },
+      "description": "User-scoped recurring monthly and periodic truck payment schedules."
+    }
+  }
+}

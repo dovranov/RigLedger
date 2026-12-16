@@ -1,0 +1,6 @@
+{
+  "name": "RigLedger",
+  "description": "Track truck expenses including monthly payments, fuel costs, repairs, insurance, tolls, and fleet maintenance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
