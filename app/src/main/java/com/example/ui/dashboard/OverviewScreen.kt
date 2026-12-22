@@ -27,9 +27,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -46,6 +51,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ai.AiChatRole
+import com.example.ai.AiHubTab
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.RecurringBill
@@ -98,7 +105,7 @@ fun OverviewScreen(
     onOpenBills: () -> Unit,
     onOpenAddExpense: () -> Unit,
     onOpenAddEarning: () -> Unit,
-    onOpenAiAdvisor: () -> Unit,
+    onOpenAiHub: (AiHubTab, AiChatRole?) -> Unit,
 ) {
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -162,7 +169,7 @@ fun OverviewScreen(
                 }
             }
 
-            // Gemini Fleet Cost Advisor Card
+            // Gemini RigLedger AI Hub Card (Chat + Search + Maps + Docs + Smart Search)
             item(key = "ai_advisor_banner") {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
@@ -176,50 +183,95 @@ fun OverviewScreen(
                             RoundedCornerShape(18.dp),
                         )
                         .clip(RoundedCornerShape(18.dp))
-                        .clickable(onClick = onOpenAiAdvisor)
+                        .clickable { onOpenAiHub(AiHubTab.CHAT, AiChatRole.FLEET_ADVISOR) }
                         .testTag("overview_ai_advisor_card"),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "RigLedger AI Hub",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "AI Chat with Search & Maps, PDF/DOCX/XLSX Analyzer & Smart Ledger Search",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = "Open RigLedger AI Hub",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
                             )
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Fleet Cost Advisor",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AssistChip(
+                                onClick = { onOpenAiHub(AiHubTab.CHAT, AiChatRole.FLEET_ADVISOR) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Forum, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("AI Chat") },
+                                modifier = Modifier.testTag("overview_ai_shortcut_chat"),
                             )
-                            Text(
-                                text = "Ask Gemini for cost-per-mile tips, fuel trends & IFTA tax write-offs",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                            AssistChip(
+                                onClick = { onOpenAiHub(AiHubTab.CHAT, AiChatRole.ROUTE_AND_STOPS) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Stops & Maps") },
+                                modifier = Modifier.testTag("overview_ai_shortcut_maps"),
+                            )
+                            AssistChip(
+                                onClick = { onOpenAiHub(AiHubTab.DOCS, null) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Analyze Docs") },
+                                modifier = Modifier.testTag("overview_ai_shortcut_docs"),
+                            )
+                            AssistChip(
+                                onClick = { onOpenAiHub(AiHubTab.SMART_SEARCH, null) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.ManageSearch, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Smart Search") },
+                                modifier = Modifier.testTag("overview_ai_shortcut_search"),
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = "Open Fleet Cost Advisor",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
                     }
                 }
             }

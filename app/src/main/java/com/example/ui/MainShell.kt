@@ -77,6 +77,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.ai.AiChatRole
+import com.example.ai.AiHubTab
 import com.example.auth.signOutUser
 import com.example.data.Earning
 import com.example.data.EarningCategory
@@ -146,7 +148,10 @@ fun MainShell(
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val receiptParseState by aiViewModel.receiptParseState.collectAsStateWithLifecycle()
+    val earningPrefillDraft by aiViewModel.earningPrefillDraft.collectAsStateWithLifecycle()
     val advisorState by aiViewModel.advisorState.collectAsStateWithLifecycle()
+    val documentState by aiViewModel.documentState.collectAsStateWithLifecycle()
+    val smartSearchState by aiViewModel.smartSearchState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -156,6 +161,8 @@ fun MainShell(
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.OVERVIEW) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var showAiAdvisorSheet by remember { mutableStateOf(false) }
+    var aiHubInitialTab by remember { mutableStateOf(AiHubTab.CHAT) }
+    var aiHubInitialRole by remember { mutableStateOf<AiChatRole?>(null) }
 
     // Modal sheet states
     var showExpenseSheet by remember { mutableStateOf(false) }
@@ -272,12 +279,16 @@ fun MainShell(
                         },
                         actions = {
                             IconButton(
-                                onClick = { showAiAdvisorSheet = true },
+                                onClick = {
+                                    aiHubInitialTab = AiHubTab.CHAT
+                                    aiHubInitialRole = null
+                                    showAiAdvisorSheet = true
+                                },
                                 modifier = Modifier.testTag("open_ai_advisor_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = "Open Fleet Cost Advisor",
+                                    contentDescription = "Open RigLedger AI Hub",
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
@@ -444,7 +455,11 @@ fun MainShell(
                                     onOpenAddEarning = {
                                         openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId)
                                     },
-                                    onOpenAiAdvisor = { showAiAdvisorSheet = true },
+                                    onOpenAiHub = { tab, role ->
+                                        aiHubInitialTab = tab
+                                        aiHubInitialRole = role
+                                        showAiAdvisorSheet = true
+                                    },
                                 )
 
                                 MainTab.EXPENSES -> ExpensesLedgerScreen(
@@ -563,14 +578,21 @@ fun MainShell(
                                     initialTruckId = presetEarningTruckId,
                                     trucks = data.trucks,
                                     isSaving = isSaving,
-                                    onDismiss = { showEarningSheet = false },
+                                    prefillDraft = earningPrefillDraft,
+                                    onConsumePrefill = aiViewModel::clearEarningDraft,
+                                    onDismiss = {
+                                        aiViewModel.clearEarningDraft()
+                                        showEarningSheet = false
+                                    },
                                     onSave = { earning, isEdit ->
                                         viewModel.saveEarning(earning, isEdit) {
+                                            aiViewModel.clearEarningDraft()
                                             showEarningSheet = false
                                         }
                                     },
                                     onDelete = { earningId ->
                                         viewModel.deleteEarning(earningId) {
+                                            aiViewModel.clearEarningDraft()
                                             showEarningSheet = false
                                         }
                                     },
@@ -580,11 +602,61 @@ fun MainShell(
                             if (showAiAdvisorSheet) {
                                 FleetAiAdvisorSheet(
                                     fleetData = data,
+                                    initialTab = aiHubInitialTab,
+                                    initialRole = aiHubInitialRole,
                                     advisorState = advisorState,
+                                    documentState = documentState,
+                                    smartSearchState = smartSearchState,
+                                    onSelectRole = aiViewModel::selectChatRole,
+                                    onToggleWebSearch = aiViewModel::toggleWebSearch,
+                                    onToggleGoogleMaps = aiViewModel::toggleGoogleMaps,
                                     onSendPrompt = { prompt ->
                                         aiViewModel.sendAdvisorMessage(prompt, data)
                                     },
                                     onClearChat = aiViewModel::clearAdvisorChat,
+                                    onAnalyzeDocument = aiViewModel::analyzeDocument,
+                                    onClearDocument = aiViewModel::clearAttachedDocument,
+                                    onLogDocAsExpense = { draft ->
+                                        showAiAdvisorSheet = false
+                                        editingExpense = null
+                                        presetExpenseCategory = draft.category
+                                        presetExpenseTruckId = data.selectedTruckId
+                                        aiViewModel.applyExpenseDraft(draft)
+                                        showExpenseSheet = true
+                                    },
+                                    onLogDocAsEarning = { draft ->
+                                        showAiAdvisorSheet = false
+                                        editingEarning = null
+                                        presetEarningCategory = draft.category
+                                        presetEarningTruckId = data.selectedTruckId
+                                        aiViewModel.applyEarningDraft(draft)
+                                        showEarningSheet = true
+                                    },
+                                    onSmartSearchQueryChange = aiViewModel::updateSmartSearchQuery,
+                                    onRunSmartSearch = { query ->
+                                        aiViewModel.runSmartSearch(query, data)
+                                    },
+                                    onClearSmartSearch = aiViewModel::clearSmartSearch,
+                                    onOpenMatchedExpense = { expense ->
+                                        showAiAdvisorSheet = false
+                                        editingExpense = expense
+                                        showExpenseSheet = true
+                                    },
+                                    onOpenMatchedEarning = { earning ->
+                                        showAiAdvisorSheet = false
+                                        editingEarning = earning
+                                        showEarningSheet = true
+                                    },
+                                    onOpenMatchedBill = { bill ->
+                                        showAiAdvisorSheet = false
+                                        editingBill = bill
+                                        showBillSheet = true
+                                    },
+                                    onOpenMatchedTruck = { truck ->
+                                        showAiAdvisorSheet = false
+                                        editingTruck = truck
+                                        showTruckSheet = true
+                                    },
                                     onDismiss = { showAiAdvisorSheet = false },
                                 )
                             }

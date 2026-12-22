@@ -41,6 +41,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ai.ParsedEarningDraft
 import com.example.data.Earning
 import com.example.data.EarningCategory
 import com.example.data.FLEET_GENERAL_TRUCK_ID
@@ -83,6 +85,8 @@ fun EarningFormSheet(
     initialTruckId: String?,
     trucks: List<Truck>,
     isSaving: Boolean,
+    prefillDraft: ParsedEarningDraft? = null,
+    onConsumePrefill: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (Earning, Boolean) -> Unit,
     onDelete: (String) -> Unit,
@@ -148,6 +152,29 @@ fun EarningFormSheet(
     var validationError by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(prefillDraft) {
+        if (prefillDraft != null && !isEdit) {
+            selectedCategory = prefillDraft.category
+            title = prefillDraft.title
+            prefillDraft.amountCents?.let { amountText = formatDollarsInput(it) }
+            prefillDraft.brokerOrClient?.let { brokerOrClient = it }
+            prefillDraft.loadNumber?.let { loadNumber = it }
+            prefillDraft.originState?.let { originState = it }
+            prefillDraft.destinationState?.let { destinationState = it }
+            prefillDraft.loadedMiles?.let { loadedMilesText = it.toString() }
+            prefillDraft.driverSharePercent?.let { pct ->
+                driverShareText = if (kotlin.math.abs(pct - pct.roundToLong().toDouble()) < 0.05) {
+                    pct.roundToLong().toString()
+                } else {
+                    String.format(Locale.US, "%.1f", pct)
+                }
+            }
+            prefillDraft.notes?.let { notes = it }
+            validationError = null
+            onConsumePrefill()
+        }
+    }
 
     val parsedCents = parseDollarsToCents(amountText)
     val parsedDriverPct = driverShareText.trim().toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
