@@ -79,17 +79,6 @@ import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.FleetUiData
 import java.util.Locale
 
-private val QUICK_ADD_CATEGORIES = listOf(
-    ExpenseCategory.FUEL,
-    ExpenseCategory.MONTHLY_PAYMENT,
-    ExpenseCategory.REPAIRS,
-    ExpenseCategory.MAINTENANCE,
-    ExpenseCategory.TIRES,
-    ExpenseCategory.TOLLS_SCALES,
-    ExpenseCategory.INSURANCE,
-    ExpenseCategory.PARKING_LUMPER,
-)
-
 @Composable
 fun OverviewScreen(
     data: FleetUiData,
@@ -103,8 +92,10 @@ fun OverviewScreen(
     onOpenAllExpenses: () -> Unit,
     onOpenEarnings: () -> Unit,
     onOpenBills: () -> Unit,
+    onOpenFleet: () -> Unit,
     onOpenAddExpense: () -> Unit,
     onOpenAddEarning: () -> Unit,
+    onOpenAddTruck: () -> Unit,
     onOpenAiHub: (AiHubTab, AiChatRole?) -> Unit,
 ) {
     Box(
@@ -149,24 +140,22 @@ fun OverviewScreen(
                 )
             }
 
-            // Quick-Log Category Shortcuts
-            item(key = "quick_log") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(title = "Quick Log Expense")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        QUICK_ADD_CATEGORIES.forEach { category ->
-                            QuickCategoryShortcutChip(
-                                category = category,
-                                onClick = { onQuickAddCategory(category) },
-                            )
-                        }
-                    }
-                }
+            // Fuel Consumption Metrics Card (gallons, $/gal, MPG, $/mi, IFTA state breakdown)
+            item(key = "fuel_consumption_metrics") {
+                FuelConsumptionDashboardCard(
+                    data = data,
+                    onLogFuelClick = { onQuickAddCategory(ExpenseCategory.FUEL) },
+                )
+            }
+
+            // Active Truck Statistics Card (active units, combined odometer, fixed notes, per-truck spend)
+            item(key = "active_truck_statistics") {
+                ActiveFleetStatsDashboardCard(
+                    data = data,
+                    onSelectTruckFilter = onSelectTruckFilter,
+                    onOpenFleet = onOpenFleet,
+                    onAddTruck = onOpenAddTruck,
+                )
             }
 
             // Gemini RigLedger AI Hub Card (Chat + Search + Maps + Docs + Smart Search)
@@ -339,7 +328,7 @@ fun OverviewScreen(
                     )
                 }
 
-                val recent = data.filteredExpenses.take(6)
+                val recent = data.filteredExpenses.take(4)
                 if (recent.isEmpty()) {
                     item(key = "no_period_expenses") {
                         Surface(
@@ -429,15 +418,24 @@ private fun FleetHeroKpiCard(
 
             Spacer(Modifier.height(8.dp))
 
-            Text(
-                text = formatCurrency(data.periodTotalCents),
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontFamily = MonoFontFamily,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = Color.White,
-                modifier = Modifier.testTag("hero_total_spend"),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = formatCurrency(data.periodTotalCents),
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontFamily = MonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = Color.White,
+                    modifier = Modifier.testTag("hero_total_spend"),
+                )
+                data.monthOverMonthChangePercent?.let { delta ->
+                    MonthDeltaBadge(changePercent = delta)
+                }
+            }
 
             Spacer(Modifier.height(12.dp))
 
@@ -536,139 +534,27 @@ private fun FleetHeroKpiCard(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Two bottom telemetry pills: Fuel Metrics + Tax Deductible
+            // Compact footer telemetry strip (Tax Deductible & Monthly Commitment)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                HeroMiniStat(
-                    icon = Icons.Rounded.LocalGasStation,
-                    label = "Diesel / Fuel",
-                    value = formatCurrency(data.fuelSpendCents),
-                    detail = if (data.fuelTotalGallons > 0.0 && data.averageFuelPricePerGallon != null) {
-                        String.format(
-                            Locale.US,
-                            "%.0f gal · $%.2f/gal",
-                            data.fuelTotalGallons,
-                            data.averageFuelPricePerGallon,
-                        )
-                    } else {
-                        "Log gallons for $/gal"
-                    },
-                    modifier = Modifier.weight(1f),
+                Text(
+                    text = "Tax Deductible · ${formatCurrency(data.taxDeductibleCents)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                    color = Color(0xFFB4C3D4),
                 )
-                HeroMiniStat(
-                    icon = Icons.Rounded.ReceiptLong,
-                    label = "Tax Deductible",
-                    value = formatCurrency(data.taxDeductibleCents),
-                    detail = if (data.monthlyCommitmentCents > 0L) {
-                        "Fixed/mo ${formatCurrency(data.monthlyCommitmentCents)}"
-                    } else {
-                        "Business write-offs"
-                    },
-                    modifier = Modifier.weight(1f),
-                )
+                if (data.monthlyCommitmentCents > 0L) {
+                    Text(
+                        text = "Bills ${formatCurrency(data.monthlyCommitmentCents)}/mo",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        color = Color(0xFF93A5B8),
+                    )
+                }
             }
-        }
-    }
-}
-
-@Composable
-private fun HeroMiniStat(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    value: String,
-    detail: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
-            .padding(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = HighwayAmberBright,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFFB4C3D4),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontFamily = MonoFontFamily,
-                fontWeight = FontWeight.Bold,
-            ),
-            color = Color.White,
-            maxLines = 1,
-        )
-        Text(
-            text = detail,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF93A5B8),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun QuickCategoryShortcutChip(
-    category: ExpenseCategory,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        modifier = Modifier
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag("quick_add_${category.name.lowercase()}"),
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .width(84.dp)
-                .padding(vertical = 12.dp, horizontal = 8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(category.accentColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = category.icon,
-                    contentDescription = category.shortLabel,
-                    tint = category.accentColor,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = category.shortLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

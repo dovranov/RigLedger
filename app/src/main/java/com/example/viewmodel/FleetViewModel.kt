@@ -53,12 +53,21 @@ data class MonthlyTrendPoint(
     val earningsCents: Long = 0L,
 )
 
+data class FuelStateBreakdownItem(
+    val stateCode: String,
+    val gallons: Double,
+    val spendCents: Long,
+    val fillCount: Int,
+)
+
 data class TruckSpendSummary(
     val truck: Truck,
     val totalSpendCents: Long,
     val monthSpendCents: Long,
+    val periodSpendCents: Long = 0L,
     val fuelSpendCents: Long,
     val fuelGallons: Double,
+    val periodFuelGallons: Double = 0.0,
     val repairsSpendCents: Long,
     val expenseCount: Int,
     val totalEarningsCents: Long = 0L,
@@ -108,6 +117,18 @@ data class FleetUiData(
     val fuelSpendCents: Long,
     val fuelTotalGallons: Double,
     val averageFuelPricePerGallon: Double?,
+    val fuelFillUpCount: Int = 0,
+    val fuelShareOfSpendPercent: Double? = null,
+    val estimatedFleetMpg: Double? = null,
+    val fuelCostPerMile: Double? = null,
+    val fuelByState: List<FuelStateBreakdownItem> = emptyList(),
+    val previousMonthTotalCents: Long = 0L,
+    val monthOverMonthChangePercent: Double? = null,
+    val activeTruckCount: Int = 0,
+    val archivedTruckCount: Int = 0,
+    val activeFleetOdometerMiles: Long = 0L,
+    val activeFleetFixedMonthlyCents: Long = 0L,
+    val avgSpendPerActiveTruckCents: Long? = null,
     val categoryBreakdown: List<CategoryBreakdownItem>,
     val earningCategoryBreakdown: List<EarningCategoryBreakdownItem>,
     val sixMonthTrend: List<MonthlyTrendPoint>,
@@ -324,6 +345,7 @@ class FleetViewModel(
         val fuelExpenses = periodExpenses.filter { it.categoryEnum == ExpenseCategory.FUEL }
         val fuelSpend = fuelExpenses.sumOf { it.amountCents }
         val fuelGallons = fuelExpenses.sumOf { it.gallons ?: 0.0 }
+        val fuelFillCount = fuelExpenses.size
         val pricedFuelExpenses = fuelExpenses.filter { (it.gallons ?: 0.0) > 0.0 }
         val pricedFuelGallons = pricedFuelExpenses.sumOf { it.gallons ?: 0.0 }
         val pricedFuelCents = pricedFuelExpenses.sumOf { it.amountCents }
@@ -332,6 +354,34 @@ class FleetViewModel(
         } else {
             null
         }
+        val fuelSharePct = if (periodTotal > 0L && fuelSpend > 0L) {
+            (fuelSpend.toDouble() / periodTotal.toDouble()) * 100.0
+        } else {
+            null
+        }
+        val estMpg = if (periodLoadedMiles > 0L && fuelGallons > 0.0) {
+            periodLoadedMiles.toDouble() / fuelGallons
+        } else {
+            null
+        }
+        val fuelCpm = if (periodLoadedMiles > 0L && fuelSpend > 0L) {
+            (fuelSpend / 100.0) / periodLoadedMiles.toDouble()
+        } else {
+            null
+        }
+        val fuelByState = fuelExpenses
+            .filter { !it.stateCode.isNullOrBlank() }
+            .groupBy { it.stateCode!!.trim().uppercase() }
+            .map { (state, list) ->
+                FuelStateBreakdownItem(
+                    stateCode = state,
+                    gallons = list.sumOf { it.gallons ?: 0.0 },
+                    spendCents = list.sumOf { it.amountCents },
+                    fillCount = list.size,
+                )
+            }
+            .sortedWith(compareByDescending<FuelStateBreakdownItem> { it.gallons }.thenByDescending { it.spendCents })
+            .take(5)
 
         val breakdown = periodExpenses
             .groupBy { it.categoryEnum }
@@ -373,6 +423,14 @@ class FleetViewModel(
             )
         }
 
+        val prevMonthKey = shiftMonthKey(anchorMonth, -1)
+        val previousMonthTotal = expensesByMonth[prevMonthKey]?.sumOf { it.amountCents } ?: 0L
+        val momChangePct = if (expFilter.monthKey != null && previousMonthTotal > 0L) {
+            ((periodTotal - previousMonthTotal).toDouble() / previousMonthTotal.toDouble()) * 100.0
+        } else {
+            null
+        }
+
         // Recurring bills status for the current calendar month
         val activeMonth = currentMonthKey()
         val activeBills = bills.filter { it.active }
@@ -383,12 +441,25 @@ class FleetViewModel(
         val paidCount = activeBills.count { it.paidForMonth(activeMonth) }
         val unpaidTotal = unpaidBills.sumOf { it.amountCents }
 
-        // Per-truck rollups
+        // Active fleet statistics & per-truck rollups
+        val activeTrucks = trucks.filter { !it.archived }
+        val activeTruckCount = activeTrucks.size
+        val archivedTruckCount = trucks.size - activeTruckCount
+        val activeFleetOdo = activeTrucks.sumOf { it.odometerMiles }
+        val activeFleetFixedMonthly = activeTrucks.sumOf { it.monthlyPaymentCents + it.monthlyInsuranceCents }
+        val avgSpendPerActiveTruck = if (activeTruckCount > 0) {
+            periodTotal / activeTruckCount.toLong()
+        } else {
+            null
+        }
+
         val truckSummaries = trucks.map { truck ->
             val tExpenses = expenses.filter { it.truckId == truck.id }
             val tEarnings = earnings.filter { it.truckId == truck.id }
             val tMonthExpenses = tExpenses.filter { monthKeyFromMillis(it.expenseDateMillis) == anchorMonth }
+            val tPeriodExpenses = if (expFilter.monthKey == null) tExpenses else tMonthExpenses
             val tFuel = tExpenses.filter { it.categoryEnum == ExpenseCategory.FUEL }
+            val tPeriodFuel = tPeriodExpenses.filter { it.categoryEnum == ExpenseCategory.FUEL }
             val tRepairs = tExpenses.filter {
                 it.categoryEnum == ExpenseCategory.REPAIRS ||
                     it.categoryEnum == ExpenseCategory.MAINTENANCE ||
@@ -400,8 +471,10 @@ class FleetViewModel(
                 truck = truck,
                 totalSpendCents = totalSpend,
                 monthSpendCents = tMonthExpenses.sumOf { it.amountCents },
+                periodSpendCents = tPeriodExpenses.sumOf { it.amountCents },
                 fuelSpendCents = tFuel.sumOf { it.amountCents },
                 fuelGallons = tFuel.sumOf { it.gallons ?: 0.0 },
+                periodFuelGallons = tPeriodFuel.sumOf { it.gallons ?: 0.0 },
                 repairsSpendCents = tRepairs.sumOf { it.amountCents },
                 expenseCount = tExpenses.size,
                 totalEarningsCents = totalEarn,
@@ -452,6 +525,18 @@ class FleetViewModel(
             fuelSpendCents = fuelSpend,
             fuelTotalGallons = fuelGallons,
             averageFuelPricePerGallon = avgFuelPpg,
+            fuelFillUpCount = fuelFillCount,
+            fuelShareOfSpendPercent = fuelSharePct,
+            estimatedFleetMpg = estMpg,
+            fuelCostPerMile = fuelCpm,
+            fuelByState = fuelByState,
+            previousMonthTotalCents = previousMonthTotal,
+            monthOverMonthChangePercent = momChangePct,
+            activeTruckCount = activeTruckCount,
+            archivedTruckCount = archivedTruckCount,
+            activeFleetOdometerMiles = activeFleetOdo,
+            activeFleetFixedMonthlyCents = activeFleetFixedMonthly,
+            avgSpendPerActiveTruckCents = avgSpendPerActiveTruck,
             categoryBreakdown = breakdown,
             earningCategoryBreakdown = earningBreakdown,
             sixMonthTrend = trend,

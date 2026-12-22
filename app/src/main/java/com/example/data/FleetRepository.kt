@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
+private val VALID_DOC_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+
 class FleetRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
@@ -155,7 +157,15 @@ class FleetRepository(
             require(truck.monthlyPaymentCents in 0L..100_000_000L) { "Monthly payment out of valid range." }
             require(truck.monthlyInsuranceCents in 0L..100_000_000L) { "Monthly insurance out of valid range." }
 
-            val docRef = trucksRef(uid).document()
+            val explicitId = truck.id.trim()
+            val docRef = if (explicitId.isNotEmpty()) {
+                require(VALID_DOC_ID_REGEX.matches(explicitId)) {
+                    "Truck ID must be 1–128 alphanumeric, hyphen, or underscore characters."
+                }
+                trucksRef(uid).document(explicitId)
+            } else {
+                trucksRef(uid).document()
+            }
             path = docRef.path
 
             val payload = buildTruckMap(uid = uid, truck = truck.copy(name = cleanName), includeCreateFields = true)
@@ -167,6 +177,33 @@ class FleetRepository(
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Convenience helper for writing a truck directly to `/users/{userId}/trucks/{truckId}`
+     * using the signed-in user's UID, server timestamps, and schema validation matching firestore.rules.
+     */
+    suspend fun addTruckToFleet(
+        truckId: String,
+        name: String,
+        odometer: Int,
+    ): Result<String> {
+        val uid = auth.currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Please sign in with Google to add a truck."))
+        }
+        return addTruck(
+            userId = uid,
+            truck = Truck(
+                id = truckId.trim(),
+                userId = uid,
+                name = name.trim(),
+                odometerMiles = odometer.toLong(),
+                monthlyPaymentCents = 0L,
+                monthlyInsuranceCents = 0L,
+                archived = false,
+            ),
+        )
     }
 
     suspend fun updateTruck(userId: String, truck: Truck): Result<Unit> {
