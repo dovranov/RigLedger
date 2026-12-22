@@ -286,6 +286,108 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Earning": {
+      "title": "Earning",
+      "description": "A truck or fleet income entry such as a freight load settlement, fuel surcharge, detention pay, or dedicated contract payout.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "truckId": {
+          "type": "string",
+          "description": "Associated truck document ID or FLEET_GENERAL."
+        },
+        "truckName": {
+          "type": "string",
+          "description": "Denormalized truck name for display."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "FREIGHT_LOAD",
+            "FUEL_SURCHARGE",
+            "DETENTION_LAYOVER",
+            "DEDICATED_CONTRACT",
+            "ACCESSORIAL_BONUS",
+            "OTHER_INCOME"
+          ],
+          "description": "Trucking earnings category."
+        },
+        "title": {
+          "type": "string",
+          "description": "Load lane or earning title (1-100 chars)."
+        },
+        "amountCents": {
+          "type": "integer",
+          "description": "Gross earning amount in US cents."
+        },
+        "earningDateMillis": {
+          "type": "integer",
+          "description": "Earning or delivery date as UTC epoch milliseconds."
+        },
+        "brokerOrClient": {
+          "type": "string",
+          "description": "Optional broker, shipper, or factoring company name."
+        },
+        "loadNumber": {
+          "type": "string",
+          "description": "Optional load, BOL, or PRO reference number."
+        },
+        "originState": {
+          "type": "string",
+          "description": "Optional pickup state/province code."
+        },
+        "destinationState": {
+          "type": "string",
+          "description": "Optional delivery state/province code."
+        },
+        "loadedMiles": {
+          "type": "integer",
+          "description": "Optional loaded miles driven for rate-per-mile calculation."
+        },
+        "driverSharePercent": {
+          "type": "number",
+          "description": "Percentage of gross load earnings the driver takes home (0-100, defaults to 100)."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "PAID",
+            "PENDING",
+            "FACTORED"
+          ],
+          "description": "Settlement payment status."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional settlement notes or detention details."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "truckId",
+        "truckName",
+        "category",
+        "title",
+        "amountCents",
+        "earningDateMillis",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -306,6 +408,12 @@
         "$ref": "#/entities/RecurringBill"
       },
       "description": "User-scoped recurring monthly and periodic truck payment schedules."
+    },
+    "/users/{userId}/earnings/{earningId}": {
+      "schema": {
+        "$ref": "#/entities/Earning"
+      },
+      "description": "User-scoped truck earnings, freight settlements, and load payouts."
     }
   }
 }

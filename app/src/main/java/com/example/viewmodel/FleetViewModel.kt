@@ -3,11 +3,15 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.Earning
+import com.example.data.EarningCategory
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
+import com.example.data.ExpenseSortOrder
 import com.example.data.FLEET_GENERAL_TRUCK_ID
 import com.example.data.FleetRepository
 import com.example.data.RecurringBill
+import com.example.data.SettlementStatus
 import com.example.data.Truck
 import com.example.data.currentMonthKey
 import com.example.data.monthKeyFromMillis
@@ -36,9 +40,17 @@ data class CategoryBreakdownItem(
     val shareFraction: Float,
 )
 
+data class EarningCategoryBreakdownItem(
+    val category: EarningCategory,
+    val totalCents: Long,
+    val count: Int,
+    val shareFraction: Float,
+)
+
 data class MonthlyTrendPoint(
     val monthKey: String,
     val totalCents: Long,
+    val earningsCents: Long = 0L,
 )
 
 data class TruckSpendSummary(
@@ -49,19 +61,47 @@ data class TruckSpendSummary(
     val fuelGallons: Double,
     val repairsSpendCents: Long,
     val expenseCount: Int,
+    val totalEarningsCents: Long = 0L,
+    val netProfitCents: Long = 0L,
 )
 
 data class FleetUiData(
     val trucks: List<Truck>,
     val expenses: List<Expense>,
+    val periodExpenses: List<Expense>,
     val filteredExpenses: List<Expense>,
+    val filteredExpensesTotalCents: Long,
+    val periodExpenseCategoryCounts: Map<ExpenseCategory, Int>,
+    val earnings: List<Earning>,
+    val periodEarnings: List<Earning>,
+    val filteredEarnings: List<Earning>,
+    val filteredEarningsTotalCents: Long,
+    val filteredDriverTakeHomeCents: Long,
+    val filteredCarrierShareCents: Long,
+    val filteredAvgDriverPercent: Double?,
+    val periodEarningCategoryCounts: Map<EarningCategory, Int>,
     val recurringBills: List<RecurringBill>,
     val selectedMonthKey: String?, // null means All Time
     val activeMonthKey: String, // Concrete YYYY-MM used for bill status & trend anchor
     val selectedTruckId: String?,
-    val selectedCategory: ExpenseCategory?,
+    val selectedCategories: Set<ExpenseCategory>,
+    val expenseSortOrder: ExpenseSortOrder,
     val searchQuery: String,
+    val selectedEarningCategories: Set<EarningCategory>,
+    val earningSortOrder: ExpenseSortOrder,
+    val earningSearchQuery: String,
     val periodTotalCents: Long,
+    val periodEarningsCents: Long,
+    val periodDriverTakeHomeCents: Long,
+    val periodCarrierShareCents: Long,
+    val periodAvgDriverPercent: Double?,
+    val paidEarningsCents: Long,
+    val pendingEarningsCents: Long,
+    val periodNetProfitCents: Long,
+    val profitMarginPercent: Double?,
+    val periodLoadedMiles: Long,
+    val averageRatePerMile: Double?,
+    val averageDriverRatePerMile: Double?,
     val fixedSpendCents: Long,
     val operatingSpendCents: Long,
     val taxDeductibleCents: Long,
@@ -69,13 +109,17 @@ data class FleetUiData(
     val fuelTotalGallons: Double,
     val averageFuelPricePerGallon: Double?,
     val categoryBreakdown: List<CategoryBreakdownItem>,
+    val earningCategoryBreakdown: List<EarningCategoryBreakdownItem>,
     val sixMonthTrend: List<MonthlyTrendPoint>,
     val monthlyCommitmentCents: Long,
     val unpaidBillsThisMonth: List<RecurringBill>,
     val paidBillsThisMonthCount: Int,
     val unpaidBillsTotalCents: Long,
     val truckSummaries: List<TruckSpendSummary>,
-)
+) {
+    val selectedCategory: ExpenseCategory?
+        get() = selectedCategories.singleOrNull()
+}
 
 class FleetViewModel(
     private val repository: FleetRepository,
@@ -84,8 +128,13 @@ class FleetViewModel(
 
     private val _selectedMonthKey = MutableStateFlow<String?>(currentMonthKey())
     private val _selectedTruckId = MutableStateFlow<String?>(null)
-    private val _selectedCategory = MutableStateFlow<ExpenseCategory?>(null)
+    private val _selectedCategories = MutableStateFlow<Set<ExpenseCategory>>(emptySet())
+    private val _expenseSortOrder = MutableStateFlow(ExpenseSortOrder.NEWEST)
     private val _searchQuery = MutableStateFlow("")
+
+    private val _selectedEarningCategories = MutableStateFlow<Set<EarningCategory>>(emptySet())
+    private val _earningSortOrder = MutableStateFlow(ExpenseSortOrder.NEWEST)
+    private val _earningSearchQuery = MutableStateFlow("")
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
@@ -93,28 +142,41 @@ class FleetViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
-    private val filtersFlow = combine(
+    private val expenseFilterFlow = combine(
         _selectedMonthKey,
         _selectedTruckId,
-        _selectedCategory,
+        _selectedCategories,
+        _expenseSortOrder,
         _searchQuery,
-    ) { monthKey, truckId, category, query ->
-        FilterState(monthKey, truckId, category, query)
+    ) { monthKey, truckId, categories, sortOrder, query ->
+        ExpenseFilterState(monthKey, truckId, categories, sortOrder, query)
+    }
+
+    private val earningFilterFlow = combine(
+        _selectedEarningCategories,
+        _earningSortOrder,
+        _earningSearchQuery,
+    ) { categories, sortOrder, query ->
+        EarningFilterState(categories, sortOrder, query)
     }
 
     private val rawDataFlow = combine(
         repository.observeTrucks(currentUserId),
         repository.observeExpenses(currentUserId),
         repository.observeRecurringBills(currentUserId),
-    ) { trucks, expenses, bills ->
-        Triple(trucks, expenses, bills)
+        repository.observeEarnings(currentUserId),
+    ) { trucks, expenses, bills, earnings ->
+        RawFleetData(trucks, expenses, bills, earnings)
     }
 
     val uiState: StateFlow<UiState<FleetUiData>> = combine(
         rawDataFlow,
-        filtersFlow,
-    ) { (trucks, expenses, bills), filter ->
-        val state: UiState<FleetUiData> = UiState.Success(buildFleetUiData(trucks, expenses, bills, filter))
+        expenseFilterFlow,
+        earningFilterFlow,
+    ) { raw, expFilter, earnFilter ->
+        val state: UiState<FleetUiData> = UiState.Success(
+            buildFleetUiData(raw, expFilter, earnFilter)
+        )
         state
     }
         .catch { error ->
@@ -124,7 +186,7 @@ class FleetViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing fleet data", rootError)
-            emit(UiState.Error(rootError.message ?: "Unable to sync your truck expense ledger."))
+            emit(UiState.Error(rootError.message ?: "Unable to sync your truck ledger."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -133,24 +195,30 @@ class FleetViewModel(
         )
 
     private fun buildFleetUiData(
-        trucks: List<Truck>,
-        expenses: List<Expense>,
-        bills: List<RecurringBill>,
-        filter: FilterState,
+        raw: RawFleetData,
+        expFilter: ExpenseFilterState,
+        earnFilter: EarningFilterState,
     ): FleetUiData {
-        val anchorMonth = filter.monthKey ?: currentMonthKey()
+        val trucks = raw.trucks
+        val expenses = raw.expenses
+        val bills = raw.bills
+        val earnings = raw.earnings
+        val anchorMonth = expFilter.monthKey ?: currentMonthKey()
 
-        // Expenses matching truck + month filter (used for Overview summary & charts)
+        // Expenses matching truck + month filter
         val periodExpenses = expenses.filter { exp ->
-            val matchesTruck = filter.truckId == null || exp.truckId == filter.truckId
-            val matchesMonth = filter.monthKey == null || monthKeyFromMillis(exp.expenseDateMillis) == filter.monthKey
+            val matchesTruck = expFilter.truckId == null || exp.truckId == expFilter.truckId
+            val matchesMonth = expFilter.monthKey == null ||
+                monthKeyFromMillis(exp.expenseDateMillis) == expFilter.monthKey
             matchesTruck && matchesMonth
         }
 
-        // Expenses matching all filters including category + search query (used for Ledger screen)
-        val queryLower = filter.searchQuery.trim().lowercase()
-        val filteredExpenses = periodExpenses.filter { exp ->
-            val matchesCat = filter.selectedCategory == null || exp.categoryEnum == filter.selectedCategory
+        val periodExpenseCategoryCounts = periodExpenses.groupingBy { it.categoryEnum }.eachCount()
+
+        val queryLower = expFilter.searchQuery.trim().lowercase()
+        val filteredExpensesUnsorted = periodExpenses.filter { exp ->
+            val matchesCat = expFilter.selectedCategories.isEmpty() ||
+                exp.categoryEnum in expFilter.selectedCategories
             val matchesSearch = queryLower.isEmpty() ||
                 exp.title.lowercase().contains(queryLower) ||
                 (exp.vendor?.lowercase()?.contains(queryLower) == true) ||
@@ -161,7 +229,93 @@ class FleetViewModel(
             matchesCat && matchesSearch
         }
 
+        val filteredExpenses = when (expFilter.sortOrder) {
+            ExpenseSortOrder.NEWEST -> filteredExpensesUnsorted.sortedByDescending { it.expenseDateMillis }
+            ExpenseSortOrder.OLDEST -> filteredExpensesUnsorted.sortedBy { it.expenseDateMillis }
+            ExpenseSortOrder.HIGHEST -> filteredExpensesUnsorted.sortedByDescending { it.amountCents }
+            ExpenseSortOrder.LOWEST -> filteredExpensesUnsorted.sortedBy { it.amountCents }
+        }
+        val filteredExpensesTotal = filteredExpenses.sumOf { it.amountCents }
+
+        // Earnings matching truck + month filter
+        val periodEarnings = earnings.filter { earn ->
+            val matchesTruck = expFilter.truckId == null || earn.truckId == expFilter.truckId
+            val matchesMonth = expFilter.monthKey == null ||
+                monthKeyFromMillis(earn.earningDateMillis) == expFilter.monthKey
+            matchesTruck && matchesMonth
+        }
+
+        val periodEarningCategoryCounts = periodEarnings.groupingBy { it.categoryEnum }.eachCount()
+
+        val earnQueryLower = earnFilter.searchQuery.trim().lowercase()
+        val filteredEarningsUnsorted = periodEarnings.filter { earn ->
+            val matchesCat = earnFilter.selectedCategories.isEmpty() ||
+                earn.categoryEnum in earnFilter.selectedCategories
+            val matchesSearch = earnQueryLower.isEmpty() ||
+                earn.title.lowercase().contains(earnQueryLower) ||
+                (earn.brokerOrClient?.lowercase()?.contains(earnQueryLower) == true) ||
+                (earn.loadNumber?.lowercase()?.contains(earnQueryLower) == true) ||
+                earn.truckName.lowercase().contains(earnQueryLower) ||
+                earn.categoryEnum.label.lowercase().contains(earnQueryLower) ||
+                (earn.originState?.lowercase()?.contains(earnQueryLower) == true) ||
+                (earn.destinationState?.lowercase()?.contains(earnQueryLower) == true) ||
+                (earn.notes?.lowercase()?.contains(earnQueryLower) == true)
+            matchesCat && matchesSearch
+        }
+
+        val filteredEarnings = when (earnFilter.sortOrder) {
+            ExpenseSortOrder.NEWEST -> filteredEarningsUnsorted.sortedByDescending { it.earningDateMillis }
+            ExpenseSortOrder.OLDEST -> filteredEarningsUnsorted.sortedBy { it.earningDateMillis }
+            ExpenseSortOrder.HIGHEST -> filteredEarningsUnsorted.sortedByDescending { it.amountCents }
+            ExpenseSortOrder.LOWEST -> filteredEarningsUnsorted.sortedBy { it.amountCents }
+        }
+        val filteredEarningsTotal = filteredEarnings.sumOf { it.amountCents }
+        val filteredDriverTakeHome = filteredEarnings.sumOf { it.driverTakeHomeCents }
+        val filteredCarrierShare = (filteredEarningsTotal - filteredDriverTakeHome).coerceAtLeast(0L)
+        val filteredAvgDriverPct = if (filteredEarningsTotal > 0L) {
+            (filteredDriverTakeHome.toDouble() / filteredEarningsTotal.toDouble()) * 100.0
+        } else {
+            null
+        }
+
         val periodTotal = periodExpenses.sumOf { it.amountCents }
+        val periodEarningsTotal = periodEarnings.sumOf { it.amountCents }
+        val periodDriverTakeHome = periodEarnings.sumOf { it.driverTakeHomeCents }
+        val periodCarrierShare = (periodEarningsTotal - periodDriverTakeHome).coerceAtLeast(0L)
+        val periodAvgDriverPct = if (periodEarningsTotal > 0L) {
+            (periodDriverTakeHome.toDouble() / periodEarningsTotal.toDouble()) * 100.0
+        } else {
+            null
+        }
+        val paidEarnings = periodEarnings
+            .filter { it.statusEnum == SettlementStatus.PAID || it.statusEnum == SettlementStatus.FACTORED }
+            .sumOf { it.driverTakeHomeCents }
+        val pendingEarnings = periodEarnings
+            .filter { it.statusEnum == SettlementStatus.PENDING }
+            .sumOf { it.driverTakeHomeCents }
+        val periodNetProfit = periodDriverTakeHome - periodTotal
+        val profitMargin = if (periodDriverTakeHome > 0L) {
+            (periodNetProfit.toDouble() / periodDriverTakeHome.toDouble()) * 100.0
+        } else {
+            null
+        }
+
+        val periodLoadedMiles = periodEarnings.sumOf { it.loadedMiles ?: 0L }
+        val ratedLoads = periodEarnings.filter { (it.loadedMiles ?: 0L) > 0L }
+        val ratedMiles = ratedLoads.sumOf { it.loadedMiles ?: 0L }
+        val ratedGrossCents = ratedLoads.sumOf { it.amountCents }
+        val ratedDriverCents = ratedLoads.sumOf { it.driverTakeHomeCents }
+        val avgRatePerMile = if (ratedMiles > 0L) {
+            (ratedGrossCents / 100.0) / ratedMiles.toDouble()
+        } else {
+            null
+        }
+        val avgDriverRatePerMile = if (ratedMiles > 0L) {
+            (ratedDriverCents / 100.0) / ratedMiles.toDouble()
+        } else {
+            null
+        }
+
         val fixedSpend = periodExpenses.filter { it.recurring || it.categoryEnum.fixedByDefault }
             .sumOf { it.amountCents }
         val operatingSpend = (periodTotal - fixedSpend).coerceAtLeast(0L)
@@ -192,13 +346,31 @@ class FleetViewModel(
             }
             .sortedByDescending { it.totalCents }
 
+        val earningBreakdown = periodEarnings
+            .groupBy { it.categoryEnum }
+            .map { (cat, list) ->
+                val sum = list.sumOf { it.amountCents }
+                EarningCategoryBreakdownItem(
+                    category = cat,
+                    totalCents = sum,
+                    count = list.size,
+                    shareFraction = if (periodEarningsTotal > 0L) sum.toFloat() / periodEarningsTotal.toFloat() else 0f,
+                )
+            }
+            .sortedByDescending { it.totalCents }
+
         // 6-month trend ending at anchorMonth (respecting selectedTruckId)
-        val truckScopedExpenses = expenses.filter { filter.truckId == null || it.truckId == filter.truckId }
-        val byMonth = truckScopedExpenses.groupBy { monthKeyFromMillis(it.expenseDateMillis) }
+        val truckScopedExpenses = expenses.filter { expFilter.truckId == null || it.truckId == expFilter.truckId }
+        val truckScopedEarnings = earnings.filter { expFilter.truckId == null || it.truckId == expFilter.truckId }
+        val expensesByMonth = truckScopedExpenses.groupBy { monthKeyFromMillis(it.expenseDateMillis) }
+        val earningsByMonth = truckScopedEarnings.groupBy { monthKeyFromMillis(it.earningDateMillis) }
         val trend = (-5..0).map { offset ->
             val key = shiftMonthKey(anchorMonth, offset)
-            val sum = byMonth[key]?.sumOf { it.amountCents } ?: 0L
-            MonthlyTrendPoint(monthKey = key, totalCents = sum)
+            MonthlyTrendPoint(
+                monthKey = key,
+                totalCents = expensesByMonth[key]?.sumOf { it.amountCents } ?: 0L,
+                earningsCents = earningsByMonth[key]?.sumOf { it.amountCents } ?: 0L,
+            )
         }
 
         // Recurring bills status for the current calendar month
@@ -214,6 +386,7 @@ class FleetViewModel(
         // Per-truck rollups
         val truckSummaries = trucks.map { truck ->
             val tExpenses = expenses.filter { it.truckId == truck.id }
+            val tEarnings = earnings.filter { it.truckId == truck.id }
             val tMonthExpenses = tExpenses.filter { monthKeyFromMillis(it.expenseDateMillis) == anchorMonth }
             val tFuel = tExpenses.filter { it.categoryEnum == ExpenseCategory.FUEL }
             val tRepairs = tExpenses.filter {
@@ -221,28 +394,58 @@ class FleetViewModel(
                     it.categoryEnum == ExpenseCategory.MAINTENANCE ||
                     it.categoryEnum == ExpenseCategory.TIRES
             }
+            val totalSpend = tExpenses.sumOf { it.amountCents }
+            val totalEarn = tEarnings.sumOf { it.amountCents }
             TruckSpendSummary(
                 truck = truck,
-                totalSpendCents = tExpenses.sumOf { it.amountCents },
+                totalSpendCents = totalSpend,
                 monthSpendCents = tMonthExpenses.sumOf { it.amountCents },
                 fuelSpendCents = tFuel.sumOf { it.amountCents },
                 fuelGallons = tFuel.sumOf { it.gallons ?: 0.0 },
                 repairsSpendCents = tRepairs.sumOf { it.amountCents },
                 expenseCount = tExpenses.size,
+                totalEarningsCents = totalEarn,
+                netProfitCents = totalEarn - totalSpend,
             )
         }
 
         return FleetUiData(
             trucks = trucks,
             expenses = expenses,
+            periodExpenses = periodExpenses,
             filteredExpenses = filteredExpenses,
+            filteredExpensesTotalCents = filteredExpensesTotal,
+            periodExpenseCategoryCounts = periodExpenseCategoryCounts,
+            earnings = earnings,
+            periodEarnings = periodEarnings,
+            filteredEarnings = filteredEarnings,
+            filteredEarningsTotalCents = filteredEarningsTotal,
+            filteredDriverTakeHomeCents = filteredDriverTakeHome,
+            filteredCarrierShareCents = filteredCarrierShare,
+            filteredAvgDriverPercent = filteredAvgDriverPct,
+            periodEarningCategoryCounts = periodEarningCategoryCounts,
             recurringBills = bills,
-            selectedMonthKey = filter.monthKey,
+            selectedMonthKey = expFilter.monthKey,
             activeMonthKey = anchorMonth,
-            selectedTruckId = filter.truckId,
-            selectedCategory = filter.selectedCategory,
-            searchQuery = filter.searchQuery,
+            selectedTruckId = expFilter.truckId,
+            selectedCategories = expFilter.selectedCategories,
+            expenseSortOrder = expFilter.sortOrder,
+            searchQuery = expFilter.searchQuery,
+            selectedEarningCategories = earnFilter.selectedCategories,
+            earningSortOrder = earnFilter.sortOrder,
+            earningSearchQuery = earnFilter.searchQuery,
             periodTotalCents = periodTotal,
+            periodEarningsCents = periodEarningsTotal,
+            periodDriverTakeHomeCents = periodDriverTakeHome,
+            periodCarrierShareCents = periodCarrierShare,
+            periodAvgDriverPercent = periodAvgDriverPct,
+            paidEarningsCents = paidEarnings,
+            pendingEarningsCents = pendingEarnings,
+            periodNetProfitCents = periodNetProfit,
+            profitMarginPercent = profitMargin,
+            periodLoadedMiles = periodLoadedMiles,
+            averageRatePerMile = avgRatePerMile,
+            averageDriverRatePerMile = avgDriverRatePerMile,
             fixedSpendCents = fixedSpend,
             operatingSpendCents = operatingSpend,
             taxDeductibleCents = taxDeductible,
@@ -250,6 +453,7 @@ class FleetViewModel(
             fuelTotalGallons = fuelGallons,
             averageFuelPricePerGallon = avgFuelPpg,
             categoryBreakdown = breakdown,
+            earningCategoryBreakdown = earningBreakdown,
             sixMonthTrend = trend,
             monthlyCommitmentCents = monthlyCommitment,
             unpaidBillsThisMonth = unpaidBills,
@@ -259,7 +463,7 @@ class FleetViewModel(
         )
     }
 
-    // --- FILTERS ---
+    // --- SHARED & EXPENSE FILTERS ---
 
     fun selectPreviousMonth() {
         val current = _selectedMonthKey.value ?: currentMonthKey()
@@ -279,12 +483,60 @@ class FleetViewModel(
         _selectedTruckId.value = truckId
     }
 
-    fun selectCategoryFilter(category: ExpenseCategory?) {
-        _selectedCategory.value = category
+    fun toggleExpenseCategoryFilter(category: ExpenseCategory?) {
+        if (category == null) {
+            _selectedCategories.value = emptySet()
+            return
+        }
+        val current = _selectedCategories.value
+        _selectedCategories.value = if (category in current) {
+            current - category
+        } else {
+            current + category
+        }
+    }
+
+    fun updateExpenseSortOrder(order: ExpenseSortOrder) {
+        _expenseSortOrder.value = order
     }
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun clearExpenseFilters() {
+        _selectedCategories.value = emptySet()
+        _selectedTruckId.value = null
+        _searchQuery.value = ""
+    }
+
+    // --- EARNING FILTERS ---
+
+    fun toggleEarningCategoryFilter(category: EarningCategory?) {
+        if (category == null) {
+            _selectedEarningCategories.value = emptySet()
+            return
+        }
+        val current = _selectedEarningCategories.value
+        _selectedEarningCategories.value = if (category in current) {
+            current - category
+        } else {
+            current + category
+        }
+    }
+
+    fun updateEarningSortOrder(order: ExpenseSortOrder) {
+        _earningSortOrder.value = order
+    }
+
+    fun updateEarningSearchQuery(query: String) {
+        _earningSearchQuery.value = query
+    }
+
+    fun clearEarningFilters() {
+        _selectedEarningCategories.value = emptySet()
+        _selectedTruckId.value = null
+        _earningSearchQuery.value = ""
     }
 
     fun clearSnackbar() {
@@ -326,6 +578,56 @@ class FleetViewModel(
                 },
                 onFailure = { e ->
                     _snackbarMessage.value = e.localizedMessage ?: "Failed to delete expense"
+                },
+            )
+        }
+    }
+
+    fun saveEarning(earning: Earning, isEdit: Boolean, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = if (isEdit) {
+                repository.updateEarning(currentUserId, earning)
+            } else {
+                repository.addEarning(currentUserId, earning).map { Unit }
+            }
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = if (isEdit) "Earning updated" else "Earning logged"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to save earning"
+                },
+            )
+        }
+    }
+
+    fun markEarningPaid(earningId: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.updateEarningStatus(currentUserId, earningId, SettlementStatus.PAID)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { _snackbarMessage.value = "Settlement marked as paid" },
+                onFailure = { e -> _snackbarMessage.value = e.localizedMessage ?: "Failed to update status" },
+            )
+        }
+    }
+
+    fun deleteEarning(earningId: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteEarning(currentUserId, earningId)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = "Earning deleted"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to delete earning"
                 },
             )
         }
@@ -434,10 +736,24 @@ class FleetViewModel(
         }
     }
 
-    private data class FilterState(
+    private data class RawFleetData(
+        val trucks: List<Truck>,
+        val expenses: List<Expense>,
+        val bills: List<RecurringBill>,
+        val earnings: List<Earning>,
+    )
+
+    private data class ExpenseFilterState(
         val monthKey: String?,
         val truckId: String?,
-        val selectedCategory: ExpenseCategory?,
+        val selectedCategories: Set<ExpenseCategory>,
+        val sortOrder: ExpenseSortOrder,
+        val searchQuery: String,
+    )
+
+    private data class EarningFilterState(
+        val selectedCategories: Set<EarningCategory>,
+        val sortOrder: ExpenseSortOrder,
         val searchQuery: String,
     )
 

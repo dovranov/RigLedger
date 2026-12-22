@@ -1,8 +1,16 @@
 package com.example.ui.sheets
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,9 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,14 +53,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +81,10 @@ import com.example.data.formatDateShort
 import com.example.data.formatDollarsInput
 import com.example.data.parseDollarsToCents
 import com.example.ui.theme.MonoFontFamily
+import com.example.viewmodel.ReceiptParseState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,6 +95,10 @@ fun ExpenseFormSheet(
     initialTruckId: String?,
     trucks: List<Truck>,
     isSaving: Boolean,
+    receiptParseState: ReceiptParseState,
+    onScanReceiptBitmap: (Bitmap) -> Unit,
+    onQuickParseNote: (String) -> Unit,
+    onConsumeParseState: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (Expense, Boolean) -> Unit,
     onDelete: (String) -> Unit,
@@ -146,6 +167,65 @@ fun ExpenseFormSheet(
     var validationError by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showQuickParseInput by remember { mutableStateOf(false) }
+    var quickParseNote by remember { mutableStateOf("") }
+    var aiAutoFillNotice by remember { mutableStateOf<String?>(null) }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val bitmap = withContext(Dispatchers.IO) {
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            val source = ImageDecoder.createSource(context.contentResolver, uri)
+                            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                            }
+                        } else {
+                            context.contentResolver.openInputStream(uri)?.use { stream ->
+                                BitmapFactory.decodeStream(stream)
+                            }
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (bitmap != null) {
+                    aiAutoFillNotice = null
+                    onScanReceiptBitmap(bitmap)
+                } else {
+                    validationError = "Could not load selected image. Please try another receipt photo."
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(receiptParseState) {
+        if (receiptParseState is ReceiptParseState.Success) {
+            val draft = receiptParseState.draft
+            selectedCategory = draft.category
+            title = draft.title
+            draft.amountCents?.let { amountText = formatDollarsInput(it) }
+            draft.vendor?.let { vendor = it }
+            draft.gallons?.let { gallonsText = String.format(Locale.US, "%.2f", it) }
+            draft.odometerMiles?.let { odometerText = it.toString() }
+            draft.stateCode?.let { stateCode = it }
+            draft.notes?.let { notes = it }
+            paymentMethod = draft.paymentMethod
+            taxDeductible = draft.taxDeductible
+            recurring = draft.recurring
+            validationError = null
+            showQuickParseInput = false
+            quickParseNote = ""
+            aiAutoFillNotice = "Fields auto-filled by Gemini — review and tap Save."
+            onConsumeParseState()
+        }
+    }
 
     val parsedCents = parseDollarsToCents(amountText)
     val parsedGallons = gallonsText.trim().toDoubleOrNull()?.takeIf { it > 0.0 }
@@ -198,6 +278,148 @@ fun ExpenseFormSheet(
                             contentDescription = stringResource(R.string.cd_close),
                         )
                     }
+                }
+            }
+
+            // Gemini AI Auto-Fill Strip (Receipt Photo Scanner + Quick Text Parse)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f))
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
+                        RoundedCornerShape(16.dp),
+                    )
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Gemini AI Auto-Fill",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    if (receiptParseState is ReceiptParseState.Parsing) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Reading…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        enabled = receiptParseState !is ReceiptParseState.Parsing,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("ai_scan_receipt_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Scan Receipt", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = { showQuickParseInput = !showQuickParseInput },
+                        enabled = receiptParseState !is ReceiptParseState.Parsing,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("ai_quick_parse_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Quick Note", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                AnimatedVisibility(visible = showQuickParseInput) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = quickParseNote,
+                            onValueChange = { quickParseNote = it },
+                            placeholder = { Text("e.g., Love's TX 118 gal diesel $438.90") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_quick_parse_input"),
+                        )
+                        Button(
+                            onClick = {
+                                aiAutoFillNotice = null
+                                onQuickParseNote(quickParseNote)
+                            },
+                            enabled = quickParseNote.isNotBlank() && receiptParseState !is ReceiptParseState.Parsing,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .testTag("ai_quick_parse_submit"),
+                        ) {
+                            Text("Fill")
+                        }
+                    }
+                }
+
+                aiAutoFillNotice?.let { notice ->
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                }
+
+                if (receiptParseState is ReceiptParseState.Error) {
+                    Text(
+                        text = receiptParseState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
 

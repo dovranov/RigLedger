@@ -11,9 +11,14 @@ import androidx.compose.material.icons.rounded.Handyman
 import androidx.compose.material.icons.rounded.Hotel
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocalParking
+import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Toll
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.ui.theme.CatDispatchColor
@@ -28,6 +33,12 @@ import com.example.ui.theme.CatPermitsColor
 import com.example.ui.theme.CatRepairsColor
 import com.example.ui.theme.CatTiresColor
 import com.example.ui.theme.CatTollsColor
+import com.example.ui.theme.EarnBonusColor
+import com.example.ui.theme.EarnDedicatedColor
+import com.example.ui.theme.EarnDetentionColor
+import com.example.ui.theme.EarnFscColor
+import com.example.ui.theme.EarnLoadColor
+import com.example.ui.theme.EarnOtherColor
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -180,6 +191,80 @@ enum class BillFrequency(val label: String, val monthlyMultiplier: Double) {
     }
 }
 
+enum class ExpenseSortOrder(val label: String) {
+    NEWEST("Newest"),
+    OLDEST("Oldest"),
+    HIGHEST("Highest $"),
+    LOWEST("Lowest $"),
+}
+
+enum class EarningCategory(
+    val label: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+) {
+    FREIGHT_LOAD(
+        label = "Freight Load",
+        shortLabel = "Load",
+        subtitle = "Linehaul, broker rate cons & spot loads",
+        icon = Icons.Rounded.LocalShipping,
+        accentColor = EarnLoadColor,
+    ),
+    FUEL_SURCHARGE(
+        label = "Fuel Surcharge",
+        shortLabel = "FSC",
+        subtitle = "Fuel surcharge & mileage pass-through",
+        icon = Icons.Rounded.LocalGasStation,
+        accentColor = EarnFscColor,
+    ),
+    DETENTION_LAYOVER(
+        label = "Detention & Layover",
+        shortLabel = "Detention",
+        subtitle = "Wait time, TONU & overnight layover pay",
+        icon = Icons.Rounded.Schedule,
+        accentColor = EarnDetentionColor,
+    ),
+    DEDICATED_CONTRACT(
+        label = "Dedicated Run",
+        shortLabel = "Dedicated",
+        subtitle = "Weekly dedicated lane & contract settlement",
+        icon = Icons.Rounded.Verified,
+        accentColor = EarnDedicatedColor,
+    ),
+    ACCESSORIAL_BONUS(
+        label = "Accessorial & Bonus",
+        shortLabel = "Bonus",
+        subtitle = "Tarp pay, extra stops & safety bonus",
+        icon = Icons.Rounded.Star,
+        accentColor = EarnBonusColor,
+    ),
+    OTHER_INCOME(
+        label = "Other Income",
+        shortLabel = "Other",
+        subtitle = "Trailer lease, rebate or misc settlement",
+        icon = Icons.Rounded.Payments,
+        accentColor = EarnOtherColor,
+    );
+
+    companion object {
+        fun fromRaw(raw: String?): EarningCategory =
+            entries.firstOrNull { it.name == raw } ?: OTHER_INCOME
+    }
+}
+
+enum class SettlementStatus(val label: String) {
+    PAID("Paid"),
+    PENDING("Pending"),
+    FACTORED("Factored");
+
+    companion object {
+        fun fromRaw(raw: String?): SettlementStatus =
+            entries.firstOrNull { it.name == raw } ?: PAID
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class Truck(
@@ -271,10 +356,96 @@ data class RecurringBill(
     fun paidForMonth(monthKey: String): Boolean = lastPaidMonthKey == monthKey
 }
 
+@Keep
+@IgnoreExtraProperties
+data class Earning(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val truckId: String = FLEET_GENERAL_TRUCK_ID,
+    val truckName: String = FLEET_GENERAL_TRUCK_NAME,
+    val category: String = EarningCategory.FREIGHT_LOAD.name,
+    val title: String = "",
+    val amountCents: Long = 0L,
+    val earningDateMillis: Long = System.currentTimeMillis(),
+    val brokerOrClient: String? = null,
+    val loadNumber: String? = null,
+    val originState: String? = null,
+    val destinationState: String? = null,
+    val loadedMiles: Long? = null,
+    val driverSharePercent: Double = 100.0,
+    val status: String = SettlementStatus.PAID.name,
+    val notes: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val categoryEnum: EarningCategory
+        get() = EarningCategory.fromRaw(category)
+
+    val statusEnum: SettlementStatus
+        get() = SettlementStatus.fromRaw(status)
+
+    val clampedDriverPercent: Double
+        get() = driverSharePercent.takeIf { !it.isNaN() && !it.isInfinite() }?.coerceIn(0.0, 100.0) ?: 100.0
+
+    val driverTakeHomeCents: Long
+        get() = ((amountCents.toDouble() * clampedDriverPercent) / 100.0).roundToLong()
+
+    val companyCarrierShareCents: Long
+        get() = (amountCents - driverTakeHomeCents).coerceAtLeast(0L)
+
+    val companyCarrierPercent: Double
+        get() = (100.0 - clampedDriverPercent).coerceIn(0.0, 100.0)
+
+    val ratePerMile: Double?
+        get() = if (loadedMiles != null && loadedMiles > 0L && amountCents > 0L) {
+            (amountCents / 100.0) / loadedMiles.toDouble()
+        } else {
+            null
+        }
+
+    val driverRatePerMile: Double?
+        get() = if (loadedMiles != null && loadedMiles > 0L && driverTakeHomeCents > 0L) {
+            (driverTakeHomeCents / 100.0) / loadedMiles.toDouble()
+        } else {
+            null
+        }
+
+    val laneLabel: String?
+        get() {
+            val orig = originState?.takeIf { it.isNotBlank() }
+            val dest = destinationState?.takeIf { it.isNotBlank() }
+            return when {
+                orig != null && dest != null -> "$orig → $dest"
+                orig != null -> orig
+                dest != null -> dest
+                else -> null
+            }
+        }
+}
+
+fun formatPercent(value: Double): String {
+    val clamped = value.coerceIn(0.0, 100.0)
+    val roundedInt = clamped.roundToLong().toDouble()
+    return if (kotlin.math.abs(clamped - roundedInt) < 0.05) {
+        "${roundedInt.toInt()}%"
+    } else {
+        String.format(Locale.US, "%.1f%%", clamped)
+    }
+}
+
 // Formatting & date helpers
 fun formatCurrency(cents: Long): String {
     val formatter = NumberFormat.getCurrencyInstance(Locale.US)
     return formatter.format(cents / 100.0)
+}
+
+fun formatSignedCurrency(cents: Long): String {
+    val absFormatted = formatCurrency(kotlin.math.abs(cents))
+    return when {
+        cents > 0L -> "+$absFormatted"
+        cents < 0L -> "-$absFormatted"
+        else -> absFormatted
+    }
 }
 
 fun formatCompactCurrency(cents: Long): String {

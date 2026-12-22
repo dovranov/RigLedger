@@ -46,3 +46,12 @@ val CatParkingColor = Color(0xFFEA580C)
 val CatDispatchColor = Color(0xFF4F46E5)
 val CatLodgingColor = Color(0xFF16A34A)
 val CatOtherColor = Color(0xFF64748B)
+
+// Earning category badge hues
+val EarnLoadColor = Color(0xFF15803D)
+val EarnFscColor = Color(0xFF0D9488)
+val EarnDetentionColor = Color(0xFFD97706)
+val EarnDedicatedColor = Color(0xFF2563EB)
+val EarnBonusColor = Color(0xFF7C3AED)
+val EarnOtherColor = Color(0xFF475569)
+

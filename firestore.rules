@@ -70,6 +70,27 @@ service cloud.firestore {
         freq in ['MONTHLY', 'QUARTERLY', 'ANNUAL', 'WEEKLY'];
     }
 
+    function isValidEarningCategory(cat) {
+      return cat is string &&
+        cat.size() >= 1 &&
+        cat.size() <= 32 &&
+        cat in [
+          'FREIGHT_LOAD',
+          'FUEL_SURCHARGE',
+          'DETENTION_LAYOVER',
+          'DEDICATED_CONTRACT',
+          'ACCESSORIAL_BONUS',
+          'OTHER_INCOME'
+        ];
+    }
+
+    function isValidSettlementStatus(status) {
+      return status is string &&
+        status.size() >= 1 &&
+        status.size() <= 16 &&
+        status in ['PAID', 'PENDING', 'FACTORED'];
+    }
+
     function truckExistsOrGeneral(userId, truckId) {
       return truckId == 'FLEET_GENERAL' ||
         exists(/databases/$(database)/documents/users/$(userId)/trucks/$(truckId));
@@ -165,6 +186,40 @@ service cloud.firestore {
         (!('vendor' in data) || data.vendor == null || (data.vendor is string && data.vendor.size() <= 80)) &&
         (!('lastPaidMonthKey' in data) || data.lastPaidMonthKey == null || (data.lastPaidMonthKey is string && data.lastPaidMonthKey.size() <= 10)) &&
         data.active is bool &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Validation Blueprint: Earning
+    function isValidEarning(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        isValidId(data.truckId) &&
+        data.truckName is string &&
+        data.truckName.size() >= 1 &&
+        data.truckName.size() <= 80 &&
+        isValidEarningCategory(data.category) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 100 &&
+        data.amountCents is int &&
+        data.amountCents >= 1 &&
+        data.amountCents <= 1000000000 &&
+        data.earningDateMillis is int &&
+        data.earningDateMillis > 0 &&
+        data.earningDateMillis <= 4102444800000 &&
+        (!('brokerOrClient' in data) || data.brokerOrClient == null || (data.brokerOrClient is string && data.brokerOrClient.size() <= 80)) &&
+        (!('loadNumber' in data) || data.loadNumber == null || (data.loadNumber is string && data.loadNumber.size() <= 40)) &&
+        (!('originState' in data) || data.originState == null || (data.originState is string && data.originState.size() <= 10)) &&
+        (!('destinationState' in data) || data.destinationState == null || (data.destinationState is string && data.destinationState.size() <= 10)) &&
+        (!('loadedMiles' in data) || data.loadedMiles == null || (data.loadedMiles is int && data.loadedMiles >= 0 && data.loadedMiles <= 50000)) &&
+        (!('driverSharePercent' in data) || data.driverSharePercent == null || (data.driverSharePercent is number && data.driverSharePercent >= 0 && data.driverSharePercent <= 100)) &&
+        isValidSettlementStatus(data.status) &&
+        (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 400)) &&
         data.createdAt is timestamp &&
         data.createdAt <= request.time &&
         data.updatedAt is timestamp &&
@@ -376,6 +431,80 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['lastPaidMonthKey', 'updatedAt']) ||
             // Action: Pause or resume recurring bill
             incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+          ) &&
+          (
+            incoming().truckId == existing().truckId ||
+            truckExistsOrGeneral(userId, incoming().truckId)
+          );
+      }
+
+      // Earnings & Freight Settlements
+      match /earnings/{earningId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(earningId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(earningId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'truckId',
+            'truckName',
+            'category',
+            'title',
+            'amountCents',
+            'earningDateMillis',
+            'status',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'truckId',
+            'truckName',
+            'category',
+            'title',
+            'amountCents',
+            'earningDateMillis',
+            'brokerOrClient',
+            'loadNumber',
+            'originState',
+            'destinationState',
+            'loadedMiles',
+            'driverSharePercent',
+            'status',
+            'notes',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidEarning(incoming(), userId) &&
+          truckExistsOrGeneral(userId, incoming().truckId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(earningId) &&
+          isValidEarning(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Edit full earning entry
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'truckId',
+              'truckName',
+              'category',
+              'title',
+              'amountCents',
+              'earningDateMillis',
+              'brokerOrClient',
+              'loadNumber',
+              'originState',
+              'destinationState',
+              'loadedMiles',
+              'driverSharePercent',
+              'status',
+              'notes',
+              'updatedAt'
+            ]) ||
+            // Action: Quick settlement status update (e.g., mark pending load as paid)
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           ) &&
           (
             incoming().truckId == existing().truckId ||

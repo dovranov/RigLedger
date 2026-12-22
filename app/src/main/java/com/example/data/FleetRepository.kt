@@ -49,6 +49,9 @@ class FleetRepository(
     private fun billsRef(uid: String) =
         db.collection("users").document(uid).collection("recurring_bills")
 
+    private fun earningsRef(uid: String) =
+        db.collection("users").document(uid).collection("earnings")
+
     // --- REALTIME OBSERVATION FLOWS ---
 
     fun observeTrucks(userId: String): Flow<List<Truck>> = flow {
@@ -101,6 +104,26 @@ class FleetRepository(
                         RecurringBill::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedWith(compareBy<RecurringBill> { !it.active }.thenBy { it.dueDayOfMonth })
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, uid, path)
+                    throw error
+                }
+        )
+    }
+
+    fun observeEarnings(userId: String): Flow<List<Earning>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/earnings"
+        emitAll(
+            earningsRef(uid)
+                .orderBy("earningDateMillis", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        Earning::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
                 }
                 .catch { error ->
                     logStreamErrorIfActive(error, uid, path)
@@ -529,5 +552,152 @@ class FleetRepository(
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
+    }
+
+    // --- EARNINGS MUTATIONS ---
+
+    suspend fun addEarning(userId: String, earning: Earning): Result<String> {
+        var path = "users/$userId/earnings"
+        return try {
+            val uid = requireUserId(userId)
+            validateEarning(earning)
+            val docRef = earningsRef(uid).document()
+            path = docRef.path
+
+            val payload = buildEarningCreateMap(uid, earning)
+            docRef.set(payload).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateEarning(userId: String, earning: Earning): Result<Unit> {
+        var path = "users/$userId/earnings/${earning.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(earning.id.isNotBlank()) { "Earning ID is required." }
+            validateEarning(earning)
+            val docRef = earningsRef(uid).document(earning.id)
+            path = docRef.path
+            docRef.update(buildEarningUpdateMap(earning)).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateEarningStatus(
+        userId: String,
+        earningId: String,
+        status: SettlementStatus,
+    ): Result<Unit> {
+        var path = "users/$userId/earnings/$earningId"
+        return try {
+            val uid = requireUserId(userId)
+            require(earningId.isNotBlank()) { "Earning ID is required." }
+            val docRef = earningsRef(uid).document(earningId)
+            path = docRef.path
+            docRef.update(
+                mapOf(
+                    "status" to status.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteEarning(userId: String, earningId: String): Result<Unit> {
+        var path = "users/$userId/earnings/$earningId"
+        return try {
+            val uid = requireUserId(userId)
+            require(earningId.isNotBlank()) { "Earning ID is required." }
+            val docRef = earningsRef(uid).document(earningId)
+            path = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun validateEarning(earning: Earning) {
+        val cleanTitle = earning.title.trim()
+        require(cleanTitle.length in 1..100) { "Earning title must be 1 to 100 characters." }
+        require(earning.amountCents in 1L..1_000_000_000L) { "Amount must be greater than $0.00." }
+        require(earning.truckId.isNotBlank()) { "Truck selection is required." }
+        require(earning.earningDateMillis in 1L..4_102_444_800_000L) { "Invalid earning date." }
+        require(
+            !earning.driverSharePercent.isNaN() &&
+                !earning.driverSharePercent.isInfinite() &&
+                earning.driverSharePercent in 0.0..100.0
+        ) { "Driver share percentage must be between 0% and 100%." }
+        if (earning.loadedMiles != null) {
+            require(earning.loadedMiles in 0L..50_000L) { "Loaded miles must be between 0 and 50,000." }
+        }
+    }
+
+    private fun buildEarningCreateMap(uid: String, earning: Earning): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "userId" to uid,
+            "truckId" to earning.truckId.trim().ifBlank { FLEET_GENERAL_TRUCK_ID },
+            "truckName" to earning.truckName.trim().ifBlank { FLEET_GENERAL_TRUCK_NAME }.take(80),
+            "category" to EarningCategory.fromRaw(earning.category).name,
+            "title" to earning.title.trim().take(100),
+            "amountCents" to earning.amountCents,
+            "earningDateMillis" to earning.earningDateMillis,
+            "brokerOrClient" to earning.brokerOrClient?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            "loadNumber" to earning.loadNumber?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
+            "originState" to earning.originState?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
+            "destinationState" to earning.destinationState?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
+            "loadedMiles" to earning.loadedMiles?.takeIf { it in 0L..50_000L },
+            "driverSharePercent" to earning.clampedDriverPercent,
+            "status" to SettlementStatus.fromRaw(earning.status).name,
+            "notes" to earning.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    private fun buildEarningUpdateMap(earning: Earning): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "truckId" to earning.truckId.trim().ifBlank { FLEET_GENERAL_TRUCK_ID },
+            "truckName" to earning.truckName.trim().ifBlank { FLEET_GENERAL_TRUCK_NAME }.take(80),
+            "category" to EarningCategory.fromRaw(earning.category).name,
+            "title" to earning.title.trim().take(100),
+            "amountCents" to earning.amountCents,
+            "earningDateMillis" to earning.earningDateMillis,
+            "brokerOrClient" to earning.brokerOrClient?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            "loadNumber" to earning.loadNumber?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
+            "originState" to earning.originState?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
+            "destinationState" to earning.destinationState?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
+            "loadedMiles" to earning.loadedMiles?.takeIf { it in 0L..50_000L },
+            "driverSharePercent" to earning.clampedDriverPercent,
+            "status" to SettlementStatus.fromRaw(earning.status).name,
+            "notes" to earning.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        val result = mutableMapOf<String, Any>()
+        raw.forEach { (k, v) ->
+            result[k] = v ?: FieldValue.delete()
+        }
+        return result
     }
 }

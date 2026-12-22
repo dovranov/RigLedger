@@ -13,10 +13,12 @@
 
     <string name="nav_overview">Overview</string>
     <string name="nav_expenses">Expenses</string>
-    <string name="nav_bills">Monthly Bills</string>
-    <string name="nav_fleet">My Fleet</string>
+    <string name="nav_earnings">Earnings</string>
+    <string name="nav_bills">Bills</string>
+    <string name="nav_fleet">Fleet</string>
 
     <string name="action_log_expense">Log Expense</string>
+    <string name="action_log_earning">Log Earning</string>
     <string name="action_add_truck">Add Truck</string>
     <string name="action_add_bill">Add Bill</string>
     <string name="action_save">Save</string>
@@ -25,7 +27,9 @@
     <string name="action_edit">Edit</string>
     <string name="action_retry">Retry</string>
     <string name="action_log_paid">Log Paid</string>
+    <string name="action_mark_paid">Mark Paid</string>
     <string name="action_paid_badge">Paid</string>
+    <string name="action_clear_filters">Clear Filters</string>
 
     <string name="all_fleet">All Fleet</string>
     <string name="all_time">All Time</string>

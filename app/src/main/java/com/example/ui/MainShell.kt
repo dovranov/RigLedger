@@ -24,13 +24,16 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,18 +78,24 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.auth.signOutUser
+import com.example.data.Earning
+import com.example.data.EarningCategory
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.FleetRepository
 import com.example.data.RecurringBill
 import com.example.data.Truck
+import com.example.ui.ai.FleetAiAdvisorSheet
 import com.example.ui.bills.BillsScreen
 import com.example.ui.dashboard.OverviewScreen
+import com.example.ui.earnings.EarningsScreen
 import com.example.ui.expenses.ExpensesLedgerScreen
 import com.example.ui.fleet.FleetScreen
 import com.example.ui.sheets.BillFormSheet
+import com.example.ui.sheets.EarningFormSheet
 import com.example.ui.sheets.ExpenseFormSheet
 import com.example.ui.sheets.TruckFormSheet
+import com.example.viewmodel.FleetAiViewModel
 import com.example.viewmodel.FleetViewModel
 import com.example.viewmodel.UiState
 import com.google.firebase.auth.FirebaseUser
@@ -100,6 +109,7 @@ enum class MainTab(
 ) {
     OVERVIEW("overview", R.string.nav_overview, Icons.Rounded.Dashboard, Icons.Outlined.Dashboard),
     EXPENSES("expenses", R.string.nav_expenses, Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong),
+    EARNINGS("earnings", R.string.nav_earnings, Icons.Rounded.TrendingUp, Icons.Outlined.TrendingUp),
     BILLS("bills", R.string.nav_bills, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
     FLEET("fleet", R.string.nav_fleet, Icons.Rounded.LocalShipping, Icons.Outlined.LocalShipping),
 }
@@ -125,9 +135,18 @@ fun MainShell(
         }
     )
 
+    val aiViewModel: FleetAiViewModel = viewModel(
+        key = "ai_$currentUserId",
+        factory = viewModelFactory {
+            initializer { FleetAiViewModel() }
+        }
+    )
+
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val receiptParseState by aiViewModel.receiptParseState.collectAsStateWithLifecycle()
+    val advisorState by aiViewModel.advisorState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -136,12 +155,18 @@ fun MainShell(
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.OVERVIEW) }
     var showAccountDialog by remember { mutableStateOf(false) }
+    var showAiAdvisorSheet by remember { mutableStateOf(false) }
 
     // Modal sheet states
     var showExpenseSheet by remember { mutableStateOf(false) }
     var editingExpense by remember { mutableStateOf<Expense?>(null) }
     var presetExpenseCategory by remember { mutableStateOf(ExpenseCategory.FUEL) }
     var presetExpenseTruckId by remember { mutableStateOf<String?>(null) }
+
+    var showEarningSheet by remember { mutableStateOf(false) }
+    var editingEarning by remember { mutableStateOf<Earning?>(null) }
+    var presetEarningCategory by remember { mutableStateOf(EarningCategory.FREIGHT_LOAD) }
+    var presetEarningTruckId by remember { mutableStateOf<String?>(null) }
 
     var showTruckSheet by remember { mutableStateOf(false) }
     var editingTruck by remember { mutableStateOf<Truck?>(null) }
@@ -166,6 +191,13 @@ fun MainShell(
         presetExpenseCategory = cat
         presetExpenseTruckId = truckId
         showExpenseSheet = true
+    }
+
+    val openNewEarning: (EarningCategory, String?) -> Unit = { cat, truckId ->
+        editingEarning = null
+        presetEarningCategory = cat
+        presetEarningTruckId = truckId
+        showEarningSheet = true
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -240,6 +272,16 @@ fun MainShell(
                         },
                         actions = {
                             IconButton(
+                                onClick = { showAiAdvisorSheet = true },
+                                modifier = Modifier.testTag("open_ai_advisor_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "Open Fleet Cost Advisor",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            IconButton(
                                 onClick = { showAccountDialog = true },
                                 modifier = Modifier.testTag("account_menu_button"),
                             ) {
@@ -294,9 +336,11 @@ fun MainShell(
                     }
                 },
                 floatingActionButton = {
+                    val isEarningsTab = selectedTab == MainTab.EARNINGS
                     ExtendedFloatingActionButton(
                         onClick = {
                             when (selectedTab) {
+                                MainTab.EARNINGS -> openNewEarning(EarningCategory.FREIGHT_LOAD, null)
                                 MainTab.BILLS -> {
                                     editingBill = null
                                     showBillSheet = true
@@ -308,12 +352,21 @@ fun MainShell(
                                 else -> openNewExpense(ExpenseCategory.FUEL, null)
                             }
                         },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        containerColor = if (isEarningsTab) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        contentColor = if (isEarningsTab) {
+                            MaterialTheme.colorScheme.onSecondary
+                        } else {
+                            MaterialTheme.colorScheme.onPrimary
+                        },
                         icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                         text = {
                             Text(
                                 text = when (selectedTab) {
+                                    MainTab.EARNINGS -> stringResource(R.string.action_log_earning)
                                     MainTab.BILLS -> stringResource(R.string.action_add_bill)
                                     MainTab.FLEET -> stringResource(R.string.action_add_truck)
                                     else -> stringResource(R.string.action_log_expense)
@@ -385,8 +438,13 @@ fun MainShell(
                                     },
                                     onLogBillPaid = { bill -> viewModel.logBillPaid(bill, data.trucks) },
                                     onOpenAllExpenses = { selectedTab = MainTab.EXPENSES },
+                                    onOpenEarnings = { selectedTab = MainTab.EARNINGS },
                                     onOpenBills = { selectedTab = MainTab.BILLS },
                                     onOpenAddExpense = { openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId) },
+                                    onOpenAddEarning = {
+                                        openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId)
+                                    },
+                                    onOpenAiAdvisor = { showAiAdvisorSheet = true },
                                 )
 
                                 MainTab.EXPENSES -> ExpensesLedgerScreen(
@@ -395,7 +453,9 @@ fun MainShell(
                                     onNextMonth = viewModel::selectNextMonth,
                                     onToggleAllTime = viewModel::toggleAllTime,
                                     onSelectTruckFilter = viewModel::selectTruckFilter,
-                                    onSelectCategoryFilter = viewModel::selectCategoryFilter,
+                                    onToggleCategoryFilter = viewModel::toggleExpenseCategoryFilter,
+                                    onSelectSortOrder = viewModel::updateExpenseSortOrder,
+                                    onClearFilters = viewModel::clearExpenseFilters,
                                     onSearchQueryChange = viewModel::updateSearchQuery,
                                     onExpenseClick = { expense ->
                                         editingExpense = expense
@@ -404,6 +464,32 @@ fun MainShell(
                                     onAddExpenseClick = {
                                         openNewExpense(
                                             data.selectedCategory ?: ExpenseCategory.FUEL,
+                                            data.selectedTruckId,
+                                        )
+                                    },
+                                )
+
+                                MainTab.EARNINGS -> EarningsScreen(
+                                    data = data,
+                                    onPreviousMonth = viewModel::selectPreviousMonth,
+                                    onNextMonth = viewModel::selectNextMonth,
+                                    onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectTruckFilter = viewModel::selectTruckFilter,
+                                    onToggleCategoryFilter = viewModel::toggleEarningCategoryFilter,
+                                    onSelectSortOrder = viewModel::updateEarningSortOrder,
+                                    onClearFilters = viewModel::clearEarningFilters,
+                                    onSearchQueryChange = viewModel::updateEarningSearchQuery,
+                                    onEarningClick = { earning ->
+                                        editingEarning = earning
+                                        showEarningSheet = true
+                                    },
+                                    onMarkEarningPaid = { earning ->
+                                        viewModel.markEarningPaid(earning.id)
+                                    },
+                                    onAddEarningClick = {
+                                        openNewEarning(
+                                            data.selectedEarningCategories.singleOrNull()
+                                                ?: EarningCategory.FREIGHT_LOAD,
                                             data.selectedTruckId,
                                         )
                                     },
@@ -447,17 +533,59 @@ fun MainShell(
                                     initialTruckId = presetExpenseTruckId,
                                     trucks = data.trucks,
                                     isSaving = isSaving,
-                                    onDismiss = { showExpenseSheet = false },
+                                    receiptParseState = receiptParseState,
+                                    onScanReceiptBitmap = aiViewModel::parseReceiptImage,
+                                    onQuickParseNote = aiViewModel::parseExpenseNote,
+                                    onConsumeParseState = aiViewModel::resetReceiptParseState,
+                                    onDismiss = {
+                                        aiViewModel.resetReceiptParseState()
+                                        showExpenseSheet = false
+                                    },
                                     onSave = { expense, isEdit ->
                                         viewModel.saveExpense(expense, isEdit) {
+                                            aiViewModel.resetReceiptParseState()
                                             showExpenseSheet = false
                                         }
                                     },
                                     onDelete = { expenseId ->
                                         viewModel.deleteExpense(expenseId) {
+                                            aiViewModel.resetReceiptParseState()
                                             showExpenseSheet = false
                                         }
                                     },
+                                )
+                            }
+
+                            if (showEarningSheet) {
+                                EarningFormSheet(
+                                    existingEarning = editingEarning,
+                                    initialCategory = presetEarningCategory,
+                                    initialTruckId = presetEarningTruckId,
+                                    trucks = data.trucks,
+                                    isSaving = isSaving,
+                                    onDismiss = { showEarningSheet = false },
+                                    onSave = { earning, isEdit ->
+                                        viewModel.saveEarning(earning, isEdit) {
+                                            showEarningSheet = false
+                                        }
+                                    },
+                                    onDelete = { earningId ->
+                                        viewModel.deleteEarning(earningId) {
+                                            showEarningSheet = false
+                                        }
+                                    },
+                                )
+                            }
+
+                            if (showAiAdvisorSheet) {
+                                FleetAiAdvisorSheet(
+                                    fleetData = data,
+                                    advisorState = advisorState,
+                                    onSendPrompt = { prompt ->
+                                        aiViewModel.sendAdvisorMessage(prompt, data)
+                                    },
+                                    onClearChat = aiViewModel::clearAdvisorChat,
+                                    onDismiss = { showAiAdvisorSheet = false },
                                 )
                             }
 

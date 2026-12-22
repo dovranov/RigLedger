@@ -23,10 +23,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -49,6 +52,8 @@ import com.example.data.RecurringBill
 import com.example.data.formatCurrency
 import com.example.data.formatMonthLabel
 import com.example.data.formatOrdinalDay
+import com.example.data.formatPercent
+import com.example.data.formatSignedCurrency
 import com.example.ui.components.EmptyLedgerBanner
 import com.example.ui.components.ExpenseListCard
 import com.example.ui.components.MonthSelectorBar
@@ -59,6 +64,9 @@ import com.example.ui.components.TruckFilterRow
 import com.example.ui.theme.AsphaltDeep
 import com.example.ui.theme.AsphaltElevated
 import com.example.ui.theme.AsphaltSlate
+import com.example.ui.theme.CrimsonAlertDark
+import com.example.ui.theme.DieselEmerald
+import com.example.ui.theme.DieselEmeraldDark
 import com.example.ui.theme.HighwayAmberBright
 import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.FleetUiData
@@ -86,8 +94,11 @@ fun OverviewScreen(
     onExpenseClick: (Expense) -> Unit,
     onLogBillPaid: (RecurringBill) -> Unit,
     onOpenAllExpenses: () -> Unit,
+    onOpenEarnings: () -> Unit,
     onOpenBills: () -> Unit,
     onOpenAddExpense: () -> Unit,
+    onOpenAddEarning: () -> Unit,
+    onOpenAiAdvisor: () -> Unit,
 ) {
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -122,9 +133,13 @@ fun OverviewScreen(
                 }
             }
 
-            // Hero Asphalt KPI Spend Card
+            // Hero Asphalt KPI Spend & Profit Card
             item(key = "hero_kpi") {
-                FleetHeroKpiCard(data = data)
+                FleetHeroKpiCard(
+                    data = data,
+                    onOpenEarnings = onOpenEarnings,
+                    onOpenAddEarning = onOpenAddEarning,
+                )
             }
 
             // Quick-Log Category Shortcuts
@@ -143,6 +158,68 @@ fun OverviewScreen(
                                 onClick = { onQuickAddCategory(category) },
                             )
                         }
+                    }
+                }
+            }
+
+            // Gemini Fleet Cost Advisor Card
+            item(key = "ai_advisor_banner") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            RoundedCornerShape(18.dp),
+                        )
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(onClick = onOpenAiAdvisor)
+                        .testTag("overview_ai_advisor_card"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Fleet Cost Advisor",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Ask Gemini for cost-per-mile tips, fuel trends & IFTA tax write-offs",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Open Fleet Cost Advisor",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
             }
@@ -248,13 +325,19 @@ fun OverviewScreen(
 }
 
 @Composable
-private fun FleetHeroKpiCard(data: FleetUiData) {
+private fun FleetHeroKpiCard(
+    data: FleetUiData,
+    onOpenEarnings: () -> Unit,
+    onOpenAddEarning: () -> Unit,
+) {
     val periodLabel = data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All-Time Fleet Total"
     val fixedRatio = if (data.periodTotalCents > 0L) {
         (data.fixedSpendCents.toFloat() / data.periodTotalCents.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
+    val hasEarnings = data.periodEarningsCents > 0L
+    val netProfit = data.periodNetProfitCents
 
     Box(
         modifier = Modifier
@@ -284,7 +367,7 @@ private fun FleetHeroKpiCard(data: FleetUiData) {
                     color = Color.White.copy(alpha = 0.1f),
                 ) {
                     Text(
-                        text = "${data.filteredExpenses.size} entries",
+                        text = "${data.periodExpenses.size} expenses",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFD5DFEA),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -303,6 +386,66 @@ private fun FleetHeroKpiCard(data: FleetUiData) {
                 color = Color.White,
                 modifier = Modifier.testTag("hero_total_spend"),
             )
+
+            Spacer(Modifier.height(12.dp))
+
+            // Earnings & Net Profit telemetry strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(DieselEmerald.copy(alpha = 0.18f))
+                    .border(1.dp, DieselEmeraldDark.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .clickable(onClick = if (hasEarnings) onOpenEarnings else onOpenAddEarning)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("overview_earnings_strip"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TrendingUp,
+                        contentDescription = null,
+                        tint = DieselEmeraldDark,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = if (hasEarnings) {
+                                val pctLabel = data.periodAvgDriverPercent?.let { " (${formatPercent(it)})" }.orEmpty()
+                                "Driver Take-Home · ${formatCurrency(data.periodDriverTakeHomeCents)}$pctLabel"
+                            } else {
+                                "Per-Load Earnings & Split"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (hasEarnings) {
+                                "Gross ${formatCurrency(data.periodEarningsCents)} · Net ${formatSignedCurrency(netProfit)}"
+                            } else {
+                                "Tap to log loads & driver take-home %"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                            color = if (!hasEarnings || netProfit >= 0L) DieselEmeraldDark else CrimsonAlertDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = "Open Earnings",
+                    tint = DieselEmeraldDark,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
 
             Spacer(Modifier.height(14.dp))
 

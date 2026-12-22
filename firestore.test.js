@@ -377,3 +377,204 @@ test("Owner can create, list, mark paid, and update recurring monthly bills", as
     aliceDb.collection(`users/${ALICE_UID}/recurring_bills`).get()
   );
 });
+
+// --- EARNINGS CRUD, RELATIONAL INTEGRITY, ISOLATION & QUERIES ---
+
+test("Unauthenticated and cross-user access to earnings is strictly denied", async () => {
+  const created = pastDate(10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection(`users/${ALICE_UID}/earnings`)
+      .doc("earn_1")
+      .set({
+        userId: ALICE_UID,
+        truckId: "FLEET_GENERAL",
+        truckName: "All Fleet",
+        category: "FREIGHT_LOAD",
+        title: "Dallas TX to Atlanta GA",
+        amountCents: 285000,
+        earningDateMillis: Date.now() - 86400000,
+        brokerOrClient: "C.H. Robinson",
+        loadNumber: "LD-4491",
+        originState: "TX",
+        destinationState: "GA",
+        loadedMiles: 785,
+        status: "PAID",
+        createdAt: created,
+        updatedAt: created,
+      });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/earnings`).get());
+  await assertFails(
+    unauthDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_1").get()
+  );
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/earnings`).get());
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_1").get()
+  );
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_1").update({
+      status: "PENDING",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_1").delete()
+  );
+});
+
+test("Owner can create, list, mark paid, update, and delete earnings; invalid payloads fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(10000);
+
+  // Create truck first
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/trucks`).doc("truck_205").set({
+      userId: ALICE_UID,
+      name: "Unit #205 Kenworth",
+      odometerMiles: 195000,
+      monthlyPaymentCents: 250000,
+      monthlyInsuranceCents: 105000,
+      archived: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid freight load earning linked to truck_205
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_load_1").set({
+      userId: ALICE_UID,
+      truckId: "truck_205",
+      truckName: "Unit #205 Kenworth",
+      category: "FREIGHT_LOAD",
+      title: "Chicago IL -> Nashville TN",
+      amountCents: 195000,
+      earningDateMillis: Date.now() - 3600000,
+      brokerOrClient: "TQL Logistics",
+      loadNumber: "PRO-78211",
+      originState: "IL",
+      destinationState: "TN",
+      loadedMiles: 472,
+      driverSharePercent: 80.0,
+      status: "PENDING",
+      notes: "POD uploaded via broker portal",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid FLEET_GENERAL earning (minimal required fields only, optional omitted)
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_fsc_1").set({
+      userId: ALICE_UID,
+      truckId: "FLEET_GENERAL",
+      truckName: "All Fleet",
+      category: "FUEL_SURCHARGE",
+      title: "Weekly FSC Settlement",
+      amountCents: 42000,
+      earningDateMillis: Date.now() - 7200000,
+      status: "PAID",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Quick partial update: mark pending load as PAID
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_load_1").update({
+      status: "PAID",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Reject orphan truckId
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_orphan").set({
+      userId: ALICE_UID,
+      truckId: "missing_truck",
+      truckName: "Missing Rig",
+      category: "FREIGHT_LOAD",
+      title: "Orphan Load",
+      amountCents: 150000,
+      earningDateMillis: Date.now() - 3600000,
+      status: "PAID",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject invalid earning category
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_bad_cat").set({
+      userId: ALICE_UID,
+      truckId: "FLEET_GENERAL",
+      truckName: "All Fleet",
+      category: "LOTTERY",
+      title: "Bad Category",
+      amountCents: 50000,
+      earningDateMillis: Date.now() - 3600000,
+      status: "PAID",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject invalid settlement status
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_load_1").update({
+      status: "CANCELLED",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject zero amount
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_zero").set({
+      userId: ALICE_UID,
+      truckId: "FLEET_GENERAL",
+      truckName: "All Fleet",
+      category: "DETENTION_LAYOVER",
+      title: "Zero Detention",
+      amountCents: 0,
+      earningDateMillis: Date.now() - 3600000,
+      status: "PENDING",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject out-of-range driverSharePercent (> 100)
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_load_1").update({
+      driverSharePercent: 125.0,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Reject ghost field / immutable createdAt edit
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_load_1").update({
+      createdAt: pastDate(200),
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Query matching Kotlin repository observeEarnings()
+  await assertSucceeds(
+    aliceDb
+      .collection(`users/${ALICE_UID}/earnings`)
+      .orderBy("earningDateMillis", "desc")
+      .get()
+  );
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/earnings`).doc("earn_load_1").delete()
+  );
+});
+
