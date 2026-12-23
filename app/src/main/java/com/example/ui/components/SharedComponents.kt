@@ -23,7 +23,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Receipt
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.Button
@@ -54,6 +57,7 @@ import com.example.R
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.FLEET_GENERAL_TRUCK_ID
+import com.example.data.LedgerPeriodMode
 import com.example.data.Truck
 import com.example.data.formatCompactCurrency
 import com.example.data.formatCurrency
@@ -61,6 +65,7 @@ import com.example.data.formatDateChip
 import com.example.data.formatMonthLabel
 import com.example.data.formatMonthShort
 import com.example.data.formatNumber
+import com.example.data.formatPeriodLabel
 import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.CategoryBreakdownItem
 import com.example.viewmodel.MonthlyTrendPoint
@@ -96,72 +101,107 @@ fun MonthSelectorBar(
     onNextMonth: () -> Unit,
     onToggleAllTime: () -> Unit,
     modifier: Modifier = Modifier,
+    periodMode: LedgerPeriodMode = if (selectedMonthKey == null) LedgerPeriodMode.ALL_TIME else LedgerPeriodMode.MONTH,
+    onSelectPeriodMode: ((LedgerPeriodMode) -> Unit)? = null,
 ) {
-    Row(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
-            modifier = Modifier.border(
-                1.dp,
-                MaterialTheme.colorScheme.outlineVariant,
-                RoundedCornerShape(14.dp),
-            ),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 1.dp,
+                modifier = Modifier.border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant,
+                    RoundedCornerShape(14.dp),
+                ),
             ) {
-                IconButton(
-                    onClick = onPreviousMonth,
-                    modifier = Modifier.testTag("prev_month_button"),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = stringResource(R.string.cd_previous_month),
+                    IconButton(
+                        onClick = onPreviousMonth,
+                        modifier = Modifier.testTag("prev_month_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.cd_previous_month),
+                        )
+                    }
+                    Text(
+                        text = formatPeriodLabel(periodMode, activeMonthKey),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 6.dp),
                     )
+                    IconButton(
+                        onClick = onNextMonth,
+                        modifier = Modifier.testTag("next_month_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = stringResource(R.string.cd_next_month),
+                        )
+                    }
                 }
-                Text(
-                    text = if (selectedMonthKey == null) {
-                        stringResource(R.string.all_time)
-                    } else {
-                        formatMonthLabel(activeMonthKey)
+            }
+
+            if (onSelectPeriodMode == null) {
+                FilterChip(
+                    selected = periodMode == LedgerPeriodMode.ALL_TIME,
+                    onClick = onToggleAllTime,
+                    label = {
+                        Text(
+                            text = stringResource(R.string.all_time),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 6.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    modifier = Modifier.testTag("all_time_toggle_chip"),
                 )
-                IconButton(
-                    onClick = onNextMonth,
-                    modifier = Modifier.testTag("next_month_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = stringResource(R.string.cd_next_month),
+            }
+        }
+
+        if (onSelectPeriodMode != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LedgerPeriodMode.entries.forEach { mode ->
+                    val isSelected = periodMode == mode
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectPeriodMode(mode) },
+                        label = {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                        modifier = Modifier.testTag("period_mode_${mode.name.lowercase()}"),
                     )
                 }
             }
         }
-
-        FilterChip(
-            selected = selectedMonthKey == null,
-            onClick = onToggleAllTime,
-            label = {
-                Text(
-                    text = stringResource(R.string.all_time),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            },
-            colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
-            modifier = Modifier.testTag("all_time_toggle_chip"),
-        )
     }
 }
 
@@ -222,6 +262,8 @@ fun TruckFilterRow(
 fun ExpenseListCard(
     expense: Expense,
     onClick: () -> Unit,
+    onCaptureReceiptClick: (() -> Unit)? = null,
+    onViewReceiptClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val category = expense.categoryEnum
@@ -239,7 +281,7 @@ fun ExpenseListCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CategoryIconBadge(category = category, size = 46.dp)
@@ -303,7 +345,7 @@ fun ExpenseListCard(
                     )
                 }
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = formatCurrency(expense.amountCents),
@@ -323,6 +365,49 @@ fun ExpenseListCard(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
+            }
+            if (expense.hasReceiptPhoto && onViewReceiptClick != null) {
+                IconButton(
+                    onClick = onViewReceiptClick,
+                    modifier = Modifier.testTag("view_receipt_card_${expense.id}"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Receipt,
+                            contentDescription = stringResource(R.string.cd_view_receipt_photo),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else if (onCaptureReceiptClick != null) {
+                IconButton(
+                    onClick = onCaptureReceiptClick,
+                    modifier = Modifier.testTag("capture_receipt_card_${expense.id}"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddAPhoto,
+                            contentDescription = stringResource(R.string.cd_capture_receipt_photo),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.width(8.dp))
             }
         }
     }

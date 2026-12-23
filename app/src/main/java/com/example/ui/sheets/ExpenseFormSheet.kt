@@ -1,16 +1,15 @@
 package com.example.ui.sheets
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,15 +29,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -63,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -80,6 +86,12 @@ import com.example.data.Truck
 import com.example.data.formatDateShort
 import com.example.data.formatDollarsInput
 import com.example.data.parseDollarsToCents
+import com.example.ui.components.ReceiptPhotoViewerDialog
+import com.example.ui.components.decodeBase64ToBitmap
+import com.example.ui.components.decodeReceiptUriToBitmap
+import com.example.ui.components.encodeReceiptBitmapToBase64
+import com.example.ui.components.rememberCameraReceiptCapture
+import com.example.ui.components.rememberReceiptImageBitmap
 import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.ReceiptParseState
 import kotlinx.coroutines.Dispatchers
@@ -163,6 +175,9 @@ fun ExpenseFormSheet(
         mutableStateOf(existingExpense?.odometerMiles?.takeIf { it > 0L }?.toString().orEmpty())
     }
     var stateCode by remember { mutableStateOf(existingExpense?.stateCode.orEmpty()) }
+    var receiptPhotoBase64 by remember { mutableStateOf(existingExpense?.receiptPhotoBase64) }
+    var lastCapturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var showReceiptViewer by remember { mutableStateOf(false) }
 
     var validationError by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -170,34 +185,43 @@ fun ExpenseFormSheet(
     var showQuickParseInput by remember { mutableStateOf(false) }
     var quickParseNote by remember { mutableStateOf("") }
     var aiAutoFillNotice by remember { mutableStateOf<String?>(null) }
+    var pendingGalleryAutoScan by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val receiptImageBitmap = rememberReceiptImageBitmap(receiptPhotoBase64)
+
+    val launchCameraCapture = rememberCameraReceiptCapture(
+        onCaptured = { bitmap, base64 ->
+            receiptPhotoBase64 = base64
+            lastCapturedBitmap = bitmap
+            validationError = null
+        },
+        onError = { errMsg ->
+            validationError = errMsg
+        },
+    )
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
+        val shouldScan = pendingGalleryAutoScan
+        pendingGalleryAutoScan = false
         if (uri != null) {
             scope.launch {
-                val bitmap = withContext(Dispatchers.IO) {
-                    try {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            val source = ImageDecoder.createSource(context.contentResolver, uri)
-                            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-                                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                            }
-                        } else {
-                            context.contentResolver.openInputStream(uri)?.use { stream ->
-                                BitmapFactory.decodeStream(stream)
-                            }
-                        }
-                    } catch (_: Exception) {
-                        null
-                    }
+                val loaded = withContext(Dispatchers.IO) {
+                    val bitmap = decodeReceiptUriToBitmap(context, uri)
+                    val base64 = bitmap?.let { encodeReceiptBitmapToBase64(it) }
+                    if (bitmap != null && base64 != null) bitmap to base64 else null
                 }
-                if (bitmap != null) {
-                    aiAutoFillNotice = null
-                    onScanReceiptBitmap(bitmap)
+                if (loaded != null) {
+                    lastCapturedBitmap = loaded.first
+                    receiptPhotoBase64 = loaded.second
+                    validationError = null
+                    if (shouldScan) {
+                        aiAutoFillNotice = null
+                        onScanReceiptBitmap(loaded.first)
+                    }
                 } else {
                     validationError = "Could not load selected image. Please try another receipt photo."
                 }
@@ -281,6 +305,264 @@ fun ExpenseFormSheet(
                 }
             }
 
+            // Receipt Photo Attachment Card (Camera Capture + Gallery + Preview)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .border(
+                        1.dp,
+                        if (!receiptPhotoBase64.isNullOrBlank()) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                        RoundedCornerShape(16.dp),
+                    )
+                    .padding(12.dp)
+                    .testTag("expense_receipt_section"),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (!receiptPhotoBase64.isNullOrBlank()) {
+                                Icons.Rounded.CheckCircle
+                            } else {
+                                Icons.Rounded.PhotoCamera
+                            },
+                            contentDescription = null,
+                            tint = if (!receiptPhotoBase64.isNullOrBlank()) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.receipt_photo_section_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (!receiptPhotoBase64.isNullOrBlank()) {
+                        Text(
+                            text = "Attached",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+
+                if (!receiptPhotoBase64.isNullOrBlank()) {
+                    // Attached Receipt Thumbnail & Quick Actions
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant,
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .clickable { showReceiptViewer = true }
+                                .testTag("expense_receipt_preview_thumbnail"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (receiptImageBitmap != null) {
+                                Image(
+                                    bitmap = receiptImageBitmap,
+                                    contentDescription = stringResource(R.string.cd_view_receipt_photo),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(76.dp),
+                                )
+                            } else {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(4.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.65f))
+                                    .padding(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ZoomIn,
+                                    contentDescription = null,
+                                    tint = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilledTonalButton(
+                                    onClick = launchCameraCapture,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("expense_capture_receipt_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoCamera,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = stringResource(R.string.receipt_photo_retake_button),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        receiptPhotoBase64 = null
+                                        lastCapturedBitmap = null
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("expense_remove_receipt_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.receipt_photo_remove_button),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    val cached = lastCapturedBitmap
+                                    if (cached != null) {
+                                        aiAutoFillNotice = null
+                                        onScanReceiptBitmap(cached)
+                                    } else {
+                                        val b64 = receiptPhotoBase64
+                                        if (!b64.isNullOrBlank()) {
+                                            scope.launch {
+                                                val bmp = withContext(Dispatchers.IO) {
+                                                    decodeBase64ToBitmap(b64)
+                                                }
+                                                if (bmp != null) {
+                                                    lastCapturedBitmap = bmp
+                                                    aiAutoFillNotice = null
+                                                    onScanReceiptBitmap(bmp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = receiptParseState !is ReceiptParseState.Parsing,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("expense_scan_attached_receipt_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.receipt_photo_scan_ai_button),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Empty Receipt State: Prominent Camera Capture + Gallery buttons
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilledTonalButton(
+                            onClick = launchCameraCapture,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .height(48.dp)
+                                .testTag("expense_capture_receipt_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoCamera,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.receipt_photo_take_button),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                pendingGalleryAutoScan = false
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(0.75f)
+                                .height(48.dp)
+                                .testTag("expense_pick_receipt_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoLibrary,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = stringResource(R.string.receipt_photo_gallery_button),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
             // Gemini AI Auto-Fill Strip (Receipt Photo Scanner + Quick Text Parse)
             Column(
                 modifier = Modifier
@@ -336,6 +618,7 @@ fun ExpenseFormSheet(
                 ) {
                     OutlinedButton(
                         onClick = {
+                            pendingGalleryAutoScan = true
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
@@ -344,7 +627,7 @@ fun ExpenseFormSheet(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .testTag("ai_scan_receipt_button"),
                     ) {
                         Icon(
@@ -361,7 +644,7 @@ fun ExpenseFormSheet(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .testTag("ai_quick_parse_toggle"),
                     ) {
                         Icon(
@@ -797,6 +1080,7 @@ fun ExpenseFormSheet(
                                 } else {
                                     null
                                 },
+                                receiptPhotoBase64 = receiptPhotoBase64?.takeIf { it.isNotBlank() },
                             )
                             onSave(model, isEdit)
                         }
@@ -848,6 +1132,24 @@ fun ExpenseFormSheet(
         ) {
             DatePicker(state = datePickerState)
         }
+    }
+
+    if (showReceiptViewer && !receiptPhotoBase64.isNullOrBlank()) {
+        ReceiptPhotoViewerDialog(
+            title = title.trim().ifEmpty { selectedCategory.label },
+            subtitle = formatDateShort(expenseDateMillis),
+            receiptPhotoBase64 = receiptPhotoBase64!!,
+            onDismiss = { showReceiptViewer = false },
+            onRetakeWithCamera = {
+                showReceiptViewer = false
+                launchCameraCapture()
+            },
+            onRemovePhoto = {
+                showReceiptViewer = false
+                receiptPhotoBase64 = null
+                lastCapturedBitmap = null
+            },
+        )
     }
 
     if (showDeleteConfirm && existingExpense != null) {

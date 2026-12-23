@@ -60,6 +60,7 @@ enum class ExpenseCategory(
     val icon: ImageVector,
     val accentColor: Color,
     val fixedByDefault: Boolean,
+    val scheduleCLine: String,
 ) {
     FUEL(
         label = "Fuel & DEF",
@@ -68,6 +69,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.LocalGasStation,
         accentColor = CatFuelColor,
         fixedByDefault = false,
+        scheduleCLine = "Line 9 · Car & Truck (Fuel)",
     ),
     MONTHLY_PAYMENT(
         label = "Monthly Payment",
@@ -76,6 +78,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.AccountBalance,
         accentColor = CatPaymentColor,
         fixedByDefault = true,
+        scheduleCLine = "Line 16b/20b · Interest & Lease",
     ),
     REPAIRS(
         label = "Repairs",
@@ -84,6 +87,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.Build,
         accentColor = CatRepairsColor,
         fixedByDefault = false,
+        scheduleCLine = "Line 21 · Repairs & Maintenance",
     ),
     MAINTENANCE(
         label = "Maintenance",
@@ -92,6 +96,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.Handyman,
         accentColor = CatMaintenanceColor,
         fixedByDefault = false,
+        scheduleCLine = "Line 21 · Repairs & Maintenance",
     ),
     TIRES(
         label = "Tires & Alignment",
@@ -100,6 +105,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.DirectionsCar,
         accentColor = CatTiresColor,
         fixedByDefault = false,
+        scheduleCLine = "Line 21 · Repairs & Maintenance",
     ),
     INSURANCE(
         label = "Insurance",
@@ -108,6 +114,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.Shield,
         accentColor = CatInsuranceColor,
         fixedByDefault = true,
+        scheduleCLine = "Line 15 · Insurance",
     ),
     TOLLS_SCALES(
         label = "Tolls & Scales",
@@ -116,6 +123,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.Toll,
         accentColor = CatTollsColor,
         fixedByDefault = false,
+        scheduleCLine = "Line 9 · Tolls & Scales",
     ),
     PERMITS_TAXES(
         label = "Permits & Taxes",
@@ -124,6 +132,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.Gavel,
         accentColor = CatPermitsColor,
         fixedByDefault = true,
+        scheduleCLine = "Line 23 · Taxes & Licenses",
     ),
     PARKING_LUMPER(
         label = "Parking & Lumper",
@@ -132,6 +141,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.LocalParking,
         accentColor = CatParkingColor,
         fixedByDefault = false,
+        scheduleCLine = "Line 27a · Parking & Lumper",
     ),
     DISPATCH_SOFTWARE(
         label = "Dispatch & ELD",
@@ -140,6 +150,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.Router,
         accentColor = CatDispatchColor,
         fixedByDefault = true,
+        scheduleCLine = "Line 10/18 · Dispatch & ELD",
     ),
     DRIVER_LODGING(
         label = "Driver & Lodging",
@@ -148,6 +159,7 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.Hotel,
         accentColor = CatLodgingColor,
         fixedByDefault = false,
+        scheduleCLine = "Line 24 · Travel & Per Diem",
     ),
     OTHER(
         label = "Other Supplies",
@@ -156,12 +168,20 @@ enum class ExpenseCategory(
         icon = Icons.Rounded.Category,
         accentColor = CatOtherColor,
         fixedByDefault = false,
+        scheduleCLine = "Line 27a · Other Truck Expenses",
     );
 
     companion object {
         fun fromRaw(raw: String?): ExpenseCategory =
             entries.firstOrNull { it.name == raw } ?: OTHER
     }
+}
+
+enum class LedgerPeriodMode(val label: String) {
+    MONTH("Month"),
+    QUARTER("Quarter"),
+    YTD("YTD"),
+    ALL_TIME("All Time"),
 }
 
 enum class PaymentMethod(val label: String) {
@@ -312,6 +332,7 @@ data class Expense(
     val gallons: Double? = null,
     val odometerMiles: Long? = null,
     val stateCode: String? = null,
+    val receiptPhotoBase64: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -320,6 +341,9 @@ data class Expense(
 
     val paymentMethodEnum: PaymentMethod
         get() = PaymentMethod.fromRaw(paymentMethod)
+
+    val hasReceiptPhoto: Boolean
+        get() = !receiptPhotoBase64.isNullOrBlank()
 
     val pricePerGallon: Double?
         get() = if (gallons != null && gallons > 0.0 && amountCents > 0L) {
@@ -433,10 +457,23 @@ fun formatPercent(value: Double): String {
     }
 }
 
+private inline fun <T> threadLocalOf(crossinline factory: () -> T): ThreadLocal<T> =
+    object : ThreadLocal<T>() {
+        override fun initialValue(): T = factory()
+    }
+
+// Thread-safe cached formatters & calendars to avoid repeated ICU allocations on the main thread
+private val currencyFormatLocal = threadLocalOf { NumberFormat.getCurrencyInstance(Locale.US) }
+private val integerFormatLocal = threadLocalOf { NumberFormat.getIntegerInstance(Locale.US) }
+private val dateShortFormatLocal = threadLocalOf { SimpleDateFormat("MMM d, yyyy", Locale.US) }
+private val dateChipFormatLocal = threadLocalOf { SimpleDateFormat("MMM d", Locale.US) }
+private val monthLabelFormatLocal = threadLocalOf { SimpleDateFormat("MMMM yyyy", Locale.US) }
+private val monthShortFormatLocal = threadLocalOf { SimpleDateFormat("MMM", Locale.US) }
+private val calendarLocal = threadLocalOf { Calendar.getInstance() }
+
 // Formatting & date helpers
 fun formatCurrency(cents: Long): String {
-    val formatter = NumberFormat.getCurrencyInstance(Locale.US)
-    return formatter.format(cents / 100.0)
+    return currencyFormatLocal.get()!!.format(cents / 100.0)
 }
 
 fun formatSignedCurrency(cents: Long): String {
@@ -470,22 +507,21 @@ fun formatDollarsInput(cents: Long): String {
     return String.format(Locale.US, "%.2f", cents / 100.0)
 }
 
-fun formatNumber(value: Long): String = NumberFormat.getIntegerInstance(Locale.US).format(value)
+fun formatNumber(value: Long): String = integerFormatLocal.get()!!.format(value)
 
 fun formatDateShort(millis: Long): String {
-    val sdf = SimpleDateFormat("MMM d, yyyy", Locale.US)
-    return sdf.format(Date(millis))
+    return dateShortFormatLocal.get()!!.format(Date(millis))
 }
 
 fun formatDateChip(millis: Long): String {
-    val sdf = SimpleDateFormat("MMM d", Locale.US)
-    return sdf.format(Date(millis))
+    return dateChipFormatLocal.get()!!.format(Date(millis))
 }
 
 fun currentMonthKey(): String = monthKeyFromMillis(System.currentTimeMillis())
 
 fun monthKeyFromMillis(millis: Long): String {
-    val cal = Calendar.getInstance().apply { timeInMillis = millis }
+    val cal = calendarLocal.get()!!
+    cal.timeInMillis = millis
     return String.format(Locale.US, "%04d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
 }
 
@@ -494,12 +530,12 @@ fun shiftMonthKey(monthKey: String, deltaMonths: Int): String {
     if (parts.size != 2) return currentMonthKey()
     val year = parts[0].toIntOrNull() ?: return currentMonthKey()
     val month = parts[1].toIntOrNull() ?: return currentMonthKey()
-    val cal = Calendar.getInstance().apply {
-        set(Calendar.YEAR, year)
-        set(Calendar.MONTH, month - 1)
-        set(Calendar.DAY_OF_MONTH, 1)
-        add(Calendar.MONTH, deltaMonths)
-    }
+    val cal = calendarLocal.get()!!
+    cal.clear()
+    cal.set(Calendar.YEAR, year)
+    cal.set(Calendar.MONTH, month - 1)
+    cal.set(Calendar.DAY_OF_MONTH, 1)
+    cal.add(Calendar.MONTH, deltaMonths)
     return String.format(Locale.US, "%04d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
 }
 
@@ -508,12 +544,12 @@ fun formatMonthLabel(monthKey: String): String {
     if (parts.size != 2) return monthKey
     val year = parts[0].toIntOrNull() ?: return monthKey
     val month = parts[1].toIntOrNull() ?: return monthKey
-    val cal = Calendar.getInstance().apply {
-        set(Calendar.YEAR, year)
-        set(Calendar.MONTH, month - 1)
-        set(Calendar.DAY_OF_MONTH, 1)
-    }
-    return SimpleDateFormat("MMMM yyyy", Locale.US).format(cal.time)
+    val cal = calendarLocal.get()!!
+    cal.clear()
+    cal.set(Calendar.YEAR, year)
+    cal.set(Calendar.MONTH, month - 1)
+    cal.set(Calendar.DAY_OF_MONTH, 1)
+    return monthLabelFormatLocal.get()!!.format(cal.time)
 }
 
 fun formatMonthShort(monthKey: String): String {
@@ -521,12 +557,12 @@ fun formatMonthShort(monthKey: String): String {
     if (parts.size != 2) return monthKey
     val year = parts[0].toIntOrNull() ?: return monthKey
     val month = parts[1].toIntOrNull() ?: return monthKey
-    val cal = Calendar.getInstance().apply {
-        set(Calendar.YEAR, year)
-        set(Calendar.MONTH, month - 1)
-        set(Calendar.DAY_OF_MONTH, 1)
-    }
-    return SimpleDateFormat("MMM", Locale.US).format(cal.time)
+    val cal = calendarLocal.get()!!
+    cal.clear()
+    cal.set(Calendar.YEAR, year)
+    cal.set(Calendar.MONTH, month - 1)
+    cal.set(Calendar.DAY_OF_MONTH, 1)
+    return monthShortFormatLocal.get()!!.format(cal.time)
 }
 
 fun formatOrdinalDay(day: Long): String {
@@ -542,4 +578,88 @@ fun formatOrdinalDay(day: Long): String {
         }
     }
     return "$d$suffix"
+}
+
+fun parseMonthKeyYearMonth(monthKey: String): Pair<Int, Int>? {
+    val parts = monthKey.split("-")
+    if (parts.size != 2) return null
+    val year = parts[0].toIntOrNull() ?: return null
+    val month = parts[1].toIntOrNull()?.takeIf { it in 1..12 } ?: return null
+    return year to month
+}
+
+fun quarterOfMonthKey(monthKey: String): Pair<Int, Int> {
+    val (year, month) = parseMonthKeyYearMonth(monthKey)
+        ?: parseMonthKeyYearMonth(currentMonthKey())!!
+    val quarter = ((month - 1) / 3) + 1
+    return year to quarter
+}
+
+fun formatQuarterLabel(monthKey: String): String {
+    val (year, quarter) = quarterOfMonthKey(monthKey)
+    return "Q$quarter $year"
+}
+
+fun formatQuarterRangeSubtitle(monthKey: String): String {
+    val (year, quarter) = quarterOfMonthKey(monthKey)
+    val months = when (quarter) {
+        1 -> "Jan – Mar"
+        2 -> "Apr – Jun"
+        3 -> "Jul – Sep"
+        else -> "Oct – Dec"
+    }
+    return "$months $year"
+}
+
+fun formatYtdLabel(monthKey: String): String {
+    val (year, _) = quarterOfMonthKey(monthKey)
+    val (currentYear, _) = quarterOfMonthKey(currentMonthKey())
+    return if (year == currentYear) "$year YTD" else "FY $year"
+}
+
+fun formatPeriodLabel(periodMode: LedgerPeriodMode, anchorMonthKey: String): String = when (periodMode) {
+    LedgerPeriodMode.MONTH -> formatMonthLabel(anchorMonthKey)
+    LedgerPeriodMode.QUARTER -> formatQuarterLabel(anchorMonthKey)
+    LedgerPeriodMode.YTD -> formatYtdLabel(anchorMonthKey)
+    LedgerPeriodMode.ALL_TIME -> "All Time"
+}
+
+fun formatPeriodSubtitle(periodMode: LedgerPeriodMode, anchorMonthKey: String): String = when (periodMode) {
+    LedgerPeriodMode.MONTH -> formatMonthLabel(anchorMonthKey)
+    LedgerPeriodMode.QUARTER -> "${formatQuarterLabel(anchorMonthKey)} (${formatQuarterRangeSubtitle(anchorMonthKey)})"
+    LedgerPeriodMode.YTD -> {
+        val (year, _) = quarterOfMonthKey(anchorMonthKey)
+        val (currentYear, _) = quarterOfMonthKey(currentMonthKey())
+        if (year == currentYear) "Jan 1 – Today ($year YTD)" else "Jan 1 – Dec 31, $year"
+    }
+    LedgerPeriodMode.ALL_TIME -> "All logged history"
+}
+
+fun matchesLedgerPeriod(
+    millis: Long,
+    periodMode: LedgerPeriodMode,
+    anchorMonthKey: String,
+): Boolean {
+    if (periodMode == LedgerPeriodMode.ALL_TIME) return true
+    val entryKey = monthKeyFromMillis(millis)
+    return when (periodMode) {
+        LedgerPeriodMode.MONTH -> entryKey == anchorMonthKey
+        LedgerPeriodMode.QUARTER -> {
+            val (anchorYear, anchorQ) = quarterOfMonthKey(anchorMonthKey)
+            val (entryYear, entryQ) = quarterOfMonthKey(entryKey)
+            entryYear == anchorYear && entryQ == anchorQ
+        }
+        LedgerPeriodMode.YTD -> {
+            val (anchorYear, _) = quarterOfMonthKey(anchorMonthKey)
+            val (entryYear, _) = quarterOfMonthKey(entryKey)
+            if (entryYear != anchorYear) {
+                false
+            } else {
+                val nowKey = currentMonthKey()
+                val (currentYear, _) = quarterOfMonthKey(nowKey)
+                if (anchorYear == currentYear) entryKey <= nowKey else true
+            }
+        }
+        LedgerPeriodMode.ALL_TIME -> true
+    }
 }

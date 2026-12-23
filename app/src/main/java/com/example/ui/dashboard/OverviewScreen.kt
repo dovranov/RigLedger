@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -55,6 +56,7 @@ import com.example.ai.AiChatRole
 import com.example.ai.AiHubTab
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
+import com.example.data.LedgerPeriodMode
 import com.example.data.RecurringBill
 import com.example.data.formatCurrency
 import com.example.data.formatMonthLabel
@@ -88,11 +90,16 @@ fun OverviewScreen(
     onSelectTruckFilter: (String?) -> Unit,
     onQuickAddCategory: (ExpenseCategory) -> Unit,
     onExpenseClick: (Expense) -> Unit,
+    onCaptureReceiptClick: (Expense) -> Unit,
+    onViewReceiptClick: (Expense) -> Unit,
     onLogBillPaid: (RecurringBill) -> Unit,
     onOpenAllExpenses: () -> Unit,
     onOpenEarnings: () -> Unit,
     onOpenBills: () -> Unit,
     onOpenFleet: () -> Unit,
+    onOpenFuelCalculator: () -> Unit = {},
+    onOpenReports: () -> Unit = {},
+    onSelectPeriodMode: (LedgerPeriodMode) -> Unit = {},
     onOpenAddExpense: () -> Unit,
     onOpenAddEarning: () -> Unit,
     onOpenAddTruck: () -> Unit,
@@ -109,7 +116,7 @@ fun OverviewScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Month selector + All Time toggle
+            // Period selector: Month / Quarter / YTD / All Time
             item(key = "month_selector") {
                 MonthSelectorBar(
                     selectedMonthKey = data.selectedMonthKey,
@@ -117,6 +124,8 @@ fun OverviewScreen(
                     onPreviousMonth = onPreviousMonth,
                     onNextMonth = onNextMonth,
                     onToggleAllTime = onToggleAllTime,
+                    periodMode = data.periodMode,
+                    onSelectPeriodMode = onSelectPeriodMode,
                 )
             }
 
@@ -137,6 +146,7 @@ fun OverviewScreen(
                     data = data,
                     onOpenEarnings = onOpenEarnings,
                     onOpenAddEarning = onOpenAddEarning,
+                    onOpenReports = onOpenReports,
                 )
             }
 
@@ -145,6 +155,7 @@ fun OverviewScreen(
                 FuelConsumptionDashboardCard(
                     data = data,
                     onLogFuelClick = { onQuickAddCategory(ExpenseCategory.FUEL) },
+                    onOpenFuelCalculator = onOpenFuelCalculator,
                 )
             }
 
@@ -344,7 +355,9 @@ fun OverviewScreen(
                         ) {
                             Text(
                                 text = "No expenses logged for ${
-                                    data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "this filter"
+                                    data.periodDisplayLabel.ifBlank {
+                                        data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "this filter"
+                                    }
                                 }.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -357,6 +370,8 @@ fun OverviewScreen(
                         ExpenseListCard(
                             expense = expense,
                             onClick = { onExpenseClick(expense) },
+                            onCaptureReceiptClick = { onCaptureReceiptClick(expense) },
+                            onViewReceiptClick = { onViewReceiptClick(expense) },
                         )
                     }
                 }
@@ -370,8 +385,11 @@ private fun FleetHeroKpiCard(
     data: FleetUiData,
     onOpenEarnings: () -> Unit,
     onOpenAddEarning: () -> Unit,
+    onOpenReports: () -> Unit,
 ) {
-    val periodLabel = data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All-Time Fleet Total"
+    val periodLabel = data.periodDisplayLabel.ifBlank {
+        data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All-Time Fleet Total"
+    }
     val fixedRatio = if (data.periodTotalCents > 0L) {
         (data.fixedSpendCents.toFloat() / data.periodTotalCents.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -536,24 +554,43 @@ private fun FleetHeroKpiCard(
 
             Spacer(Modifier.height(14.dp))
 
-            // Compact footer telemetry strip (Tax Deductible & Monthly Commitment)
+            // Compact footer telemetry strip (Tax Deductible + 1-Tap Tax & IFTA Reports link)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .clickable(onClick = onOpenReports)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("overview_open_reports_strip"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Tax Deductible · ${formatCurrency(data.taxDeductibleCents)}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                    color = Color(0xFFB4C3D4),
-                )
-                if (data.monthlyCommitmentCents > 0L) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Assessment,
+                        contentDescription = null,
+                        tint = HighwayAmberBright,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Bills ${formatCurrency(data.monthlyCommitmentCents)}/mo",
+                        text = "Tax Deductible ${formatCurrency(data.taxDeductibleCents)} · P&L & IFTA",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        color = Color(0xFF93A5B8),
+                        color = Color(0xFFD5DFEA),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = "Open Tax, IFTA and P&L Reports",
+                    tint = HighwayAmberBright,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Speed
@@ -27,6 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,6 +100,7 @@ fun MonthDeltaBadge(
 fun FuelConsumptionDashboardCard(
     data: FleetUiData,
     onLogFuelClick: () -> Unit,
+    onOpenFuelCalculator: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -222,13 +226,35 @@ fun FuelConsumptionDashboardCard(
                     value = data.estimatedFleetMpg?.let {
                         String.format(Locale.US, "%.1f mpg", it)
                     } ?: "—",
-                    detail = if (data.periodLoadedMiles > 0L) {
-                        "${formatNumber(data.periodLoadedMiles)} loaded mi"
+                    detail = if (data.activeFleetTrackedMiles > 0L) {
+                        "${formatNumber(data.activeFleetTrackedMiles)} tracked mi"
                     } else {
-                        "Log loaded miles for MPG"
+                        "Open calc or log miles"
                     },
                     accent = DieselEmerald,
                     modifier = Modifier.weight(1f),
+                )
+            }
+
+            OutlinedButton(
+                onClick = onOpenFuelCalculator,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("dashboard_open_fuel_calc_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Calculate,
+                    contentDescription = null,
+                    tint = CatFuelColor,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Open MPG & Fuel Cost / Mile Calculator",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
 

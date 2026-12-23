@@ -12,14 +12,17 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 private val VALID_DOC_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+const val MAX_RECEIPT_BASE64_LENGTH = 450_000
 
 class FleetRepository(
     private val db: FirebaseFirestore,
@@ -73,7 +76,7 @@ class FleetRepository(
                     throw error
                 }
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     fun observeExpenses(userId: String): Flow<List<Expense>> = flow {
         val uid = requireUserId(userId)
@@ -93,7 +96,7 @@ class FleetRepository(
                     throw error
                 }
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     fun observeRecurringBills(userId: String): Flow<List<RecurringBill>> = flow {
         val uid = requireUserId(userId)
@@ -112,7 +115,7 @@ class FleetRepository(
                     throw error
                 }
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     fun observeEarnings(userId: String): Flow<List<Earning>> = flow {
         val uid = requireUserId(userId)
@@ -132,7 +135,7 @@ class FleetRepository(
                     throw error
                 }
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     private fun logStreamErrorIfActive(error: Throwable, uid: String, path: String) {
         val firestoreError = generateSequence(error) { it.cause }
@@ -378,6 +381,38 @@ class FleetRepository(
         }
     }
 
+    suspend fun attachExpenseReceipt(
+        userId: String,
+        expenseId: String,
+        receiptPhotoBase64: String?,
+    ): Result<Unit> {
+        var path = "users/$userId/expenses/$expenseId"
+        return try {
+            val uid = requireUserId(userId)
+            require(expenseId.isNotBlank()) { "Expense ID is required." }
+            val cleanBase64 = receiptPhotoBase64?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanBase64 != null) {
+                require(cleanBase64.length <= MAX_RECEIPT_BASE64_LENGTH) {
+                    "Receipt photo is too large to save."
+                }
+            }
+            val docRef = expensesRef(uid).document(expenseId)
+            path = docRef.path
+            docRef.update(
+                mapOf(
+                    "receiptPhotoBase64" to (cleanBase64 ?: FieldValue.delete()),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     private fun validateExpense(expense: Expense) {
         val cleanTitle = expense.title.trim()
         require(cleanTitle.length in 1..100) { "Expense title must be 1 to 100 characters." }
@@ -389,6 +424,11 @@ class FleetRepository(
         }
         if (expense.odometerMiles != null) {
             require(expense.odometerMiles in 0L..5_000_000L) { "Odometer must be between 0 and 5,000,000." }
+        }
+        if (expense.receiptPhotoBase64 != null) {
+            require(expense.receiptPhotoBase64.length <= MAX_RECEIPT_BASE64_LENGTH) {
+                "Receipt photo is too large to save."
+            }
         }
     }
 
@@ -409,6 +449,8 @@ class FleetRepository(
             "gallons" to expense.gallons?.takeIf { it > 0.0 && it <= 10_000.0 },
             "odometerMiles" to expense.odometerMiles?.takeIf { it in 0L..5_000_000L },
             "stateCode" to expense.stateCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
+            "receiptPhotoBase64" to expense.receiptPhotoBase64?.trim()
+                ?.takeIf { it.isNotEmpty() && it.length <= MAX_RECEIPT_BASE64_LENGTH },
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
@@ -432,6 +474,8 @@ class FleetRepository(
             "gallons" to expense.gallons?.takeIf { it > 0.0 && it <= 10_000.0 },
             "odometerMiles" to expense.odometerMiles?.takeIf { it in 0L..5_000_000L },
             "stateCode" to expense.stateCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
+            "receiptPhotoBase64" to expense.receiptPhotoBase64?.trim()
+                ?.takeIf { it.isNotEmpty() && it.length <= MAX_RECEIPT_BASE64_LENGTH },
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         val result = mutableMapOf<String, Any>()

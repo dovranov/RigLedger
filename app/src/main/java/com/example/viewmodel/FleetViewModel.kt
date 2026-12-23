@@ -10,20 +10,27 @@ import com.example.data.ExpenseCategory
 import com.example.data.ExpenseSortOrder
 import com.example.data.FLEET_GENERAL_TRUCK_ID
 import com.example.data.FleetRepository
+import com.example.data.LedgerPeriodMode
 import com.example.data.RecurringBill
 import com.example.data.SettlementStatus
 import com.example.data.Truck
 import com.example.data.currentMonthKey
+import com.example.data.formatPeriodLabel
+import com.example.data.formatPeriodSubtitle
+import com.example.data.matchesLedgerPeriod
 import com.example.data.monthKeyFromMillis
 import com.example.data.shiftMonthKey
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -60,6 +67,64 @@ data class FuelStateBreakdownItem(
     val fillCount: Int,
 )
 
+enum class FuelMilesSource(val label: String) {
+    ODOMETER("Odometer span"),
+    LOADED_MILES("Loaded miles"),
+    NONE("No miles logged"),
+}
+
+data class TruckFuelEfficiency(
+    val truck: Truck,
+    val fillUpCount: Int,
+    val totalGallons: Double,
+    val totalFuelSpendCents: Long,
+    val avgPricePerGallon: Double?,
+    val trackedMiles: Long,
+    val milesSource: FuelMilesSource,
+    val mpg: Double?,
+    val fuelCostPerMile: Double?,
+    val latestOdometerMiles: Long,
+    val estimatedTankRangeMiles: Double?,
+)
+
+data class ScheduleCTaxLineItem(
+    val lineLabel: String,
+    val categories: List<ExpenseCategory>,
+    val deductibleCents: Long,
+    val totalCents: Long,
+    val entryCount: Int,
+    val shareFraction: Float,
+)
+
+data class IftaStateReportItem(
+    val stateCode: String,
+    val gallons: Double,
+    val spendCents: Long,
+    val avgPricePerGallon: Double?,
+    val fillCount: Int,
+    val shareOfGallonsPercent: Double,
+)
+
+data class TaxReportSummary(
+    val grossRevenueCents: Long = 0L,
+    val carrierDeductionsCents: Long = 0L,
+    val driverTakeHomeCents: Long = 0L,
+    val totalExpensesCents: Long = 0L,
+    val taxDeductibleExpensesCents: Long = 0L,
+    val nonDeductibleExpensesCents: Long = 0L,
+    val netOperatingProfitCents: Long = 0L,
+    val estimatedTaxableIncomeCents: Long = 0L,
+    val estimatedSelfEmploymentTaxCents: Long = 0L,
+    val receiptCoverageCount: Int = 0,
+    val deductibleExpenseCount: Int = 0,
+    val scheduleCLines: List<ScheduleCTaxLineItem> = emptyList(),
+    val iftaStates: List<IftaStateReportItem> = emptyList(),
+    val iftaTotalGallons: Double = 0.0,
+    val iftaTotalFuelSpendCents: Long = 0L,
+    val iftaUnassignedStateFills: Int = 0,
+    val iftaEstimatedMpg: Double? = null,
+)
+
 data class TruckSpendSummary(
     val truck: Truck,
     val totalSpendCents: Long,
@@ -90,6 +155,9 @@ data class FleetUiData(
     val filteredAvgDriverPercent: Double?,
     val periodEarningCategoryCounts: Map<EarningCategory, Int>,
     val recurringBills: List<RecurringBill>,
+    val periodMode: LedgerPeriodMode = LedgerPeriodMode.MONTH,
+    val periodDisplayLabel: String = "",
+    val periodSubtitle: String = "",
     val selectedMonthKey: String?, // null means All Time
     val activeMonthKey: String, // Concrete YYYY-MM used for bill status & trend anchor
     val selectedTruckId: String?,
@@ -129,6 +197,13 @@ data class FleetUiData(
     val activeFleetOdometerMiles: Long = 0L,
     val activeFleetFixedMonthlyCents: Long = 0L,
     val avgSpendPerActiveTruckCents: Long? = null,
+    val activeTruckFuelStats: List<TruckFuelEfficiency> = emptyList(),
+    val activeFleetBlendedMpg: Double? = null,
+    val activeFleetFuelCostPerMile: Double? = null,
+    val activeFleetTrackedMiles: Long = 0L,
+    val activeFleetFuelGallons: Double = 0.0,
+    val activeFleetFuelSpendCents: Long = 0L,
+    val activeFleetAvgFuelPpg: Double? = null,
     val categoryBreakdown: List<CategoryBreakdownItem>,
     val earningCategoryBreakdown: List<EarningCategoryBreakdownItem>,
     val sixMonthTrend: List<MonthlyTrendPoint>,
@@ -137,6 +212,7 @@ data class FleetUiData(
     val paidBillsThisMonthCount: Int,
     val unpaidBillsTotalCents: Long,
     val truckSummaries: List<TruckSpendSummary>,
+    val taxReportSummary: TaxReportSummary = TaxReportSummary(),
 ) {
     val selectedCategory: ExpenseCategory?
         get() = selectedCategories.singleOrNull()
@@ -147,7 +223,8 @@ class FleetViewModel(
     private val currentUserId: String,
 ) : ViewModel() {
 
-    private val _selectedMonthKey = MutableStateFlow<String?>(currentMonthKey())
+    private val _periodMode = MutableStateFlow(LedgerPeriodMode.MONTH)
+    private val _anchorMonthKey = MutableStateFlow(currentMonthKey())
     private val _selectedTruckId = MutableStateFlow<String?>(null)
     private val _selectedCategories = MutableStateFlow<Set<ExpenseCategory>>(emptySet())
     private val _expenseSortOrder = MutableStateFlow(ExpenseSortOrder.NEWEST)
@@ -163,14 +240,26 @@ class FleetViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val periodFilterFlow = combine(_periodMode, _anchorMonthKey) { mode, anchor ->
+        mode to anchor
+    }
+
     private val expenseFilterFlow = combine(
-        _selectedMonthKey,
+        periodFilterFlow,
         _selectedTruckId,
         _selectedCategories,
         _expenseSortOrder,
         _searchQuery,
-    ) { monthKey, truckId, categories, sortOrder, query ->
-        ExpenseFilterState(monthKey, truckId, categories, sortOrder, query)
+    ) { (mode, anchor), truckId, categories, sortOrder, query ->
+        ExpenseFilterState(
+            periodMode = mode,
+            anchorMonthKey = anchor,
+            monthKey = if (mode == LedgerPeriodMode.ALL_TIME) null else anchor,
+            truckId = truckId,
+            selectedCategories = categories,
+            sortOrder = sortOrder,
+            searchQuery = query,
+        )
     }
 
     private val earningFilterFlow = combine(
@@ -200,6 +289,7 @@ class FleetViewModel(
         )
         state
     }
+        .flowOn(Dispatchers.Default)
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
                 .filterIsInstance<FirebaseFirestoreException>()
@@ -224,14 +314,14 @@ class FleetViewModel(
         val expenses = raw.expenses
         val bills = raw.bills
         val earnings = raw.earnings
-        val anchorMonth = expFilter.monthKey ?: currentMonthKey()
+        val anchorMonth = expFilter.anchorMonthKey
+        val periodMode = expFilter.periodMode
 
-        // Expenses matching truck + month filter
+        // Expenses matching truck + active period (Month / Quarter / YTD / All Time)
         val periodExpenses = expenses.filter { exp ->
             val matchesTruck = expFilter.truckId == null || exp.truckId == expFilter.truckId
-            val matchesMonth = expFilter.monthKey == null ||
-                monthKeyFromMillis(exp.expenseDateMillis) == expFilter.monthKey
-            matchesTruck && matchesMonth
+            val matchesPeriod = matchesLedgerPeriod(exp.expenseDateMillis, periodMode, anchorMonth)
+            matchesTruck && matchesPeriod
         }
 
         val periodExpenseCategoryCounts = periodExpenses.groupingBy { it.categoryEnum }.eachCount()
@@ -258,12 +348,11 @@ class FleetViewModel(
         }
         val filteredExpensesTotal = filteredExpenses.sumOf { it.amountCents }
 
-        // Earnings matching truck + month filter
+        // Earnings matching truck + active period (Month / Quarter / YTD / All Time)
         val periodEarnings = earnings.filter { earn ->
             val matchesTruck = expFilter.truckId == null || earn.truckId == expFilter.truckId
-            val matchesMonth = expFilter.monthKey == null ||
-                monthKeyFromMillis(earn.earningDateMillis) == expFilter.monthKey
-            matchesTruck && matchesMonth
+            val matchesPeriod = matchesLedgerPeriod(earn.earningDateMillis, periodMode, anchorMonth)
+            matchesTruck && matchesPeriod
         }
 
         val periodEarningCategoryCounts = periodEarnings.groupingBy { it.categoryEnum }.eachCount()
@@ -425,7 +514,7 @@ class FleetViewModel(
 
         val prevMonthKey = shiftMonthKey(anchorMonth, -1)
         val previousMonthTotal = expensesByMonth[prevMonthKey]?.sumOf { it.amountCents } ?: 0L
-        val momChangePct = if (expFilter.monthKey != null && previousMonthTotal > 0L) {
+        val momChangePct = if (periodMode == LedgerPeriodMode.MONTH && previousMonthTotal > 0L) {
             ((periodTotal - previousMonthTotal).toDouble() / previousMonthTotal.toDouble()) * 100.0
         } else {
             null
@@ -457,7 +546,7 @@ class FleetViewModel(
             val tExpenses = expenses.filter { it.truckId == truck.id }
             val tEarnings = earnings.filter { it.truckId == truck.id }
             val tMonthExpenses = tExpenses.filter { monthKeyFromMillis(it.expenseDateMillis) == anchorMonth }
-            val tPeriodExpenses = if (expFilter.monthKey == null) tExpenses else tMonthExpenses
+            val tPeriodExpenses = tExpenses.filter { matchesLedgerPeriod(it.expenseDateMillis, periodMode, anchorMonth) }
             val tFuel = tExpenses.filter { it.categoryEnum == ExpenseCategory.FUEL }
             val tPeriodFuel = tPeriodExpenses.filter { it.categoryEnum == ExpenseCategory.FUEL }
             val tRepairs = tExpenses.filter {
@@ -482,6 +571,223 @@ class FleetViewModel(
             )
         }
 
+        // Per-truck MPG & Fuel Cost/Mile across active fleet trucks (respects selected period)
+        var blendedMilesSum = 0L
+        var blendedMpgGallonsSum = 0.0
+        var blendedCpmSpendCentsSum = 0L
+        var blendedCpmMilesSum = 0L
+        var activeFuelGallonsSum = 0.0
+        var activeFuelSpendSum = 0L
+        var activePricedGallonsSum = 0.0
+        var activePricedSpendSum = 0L
+
+        val activeTruckFuelStats = activeTrucks.map { truck ->
+            val tPeriodFuel = expenses.filter { exp ->
+                exp.truckId == truck.id &&
+                    exp.categoryEnum == ExpenseCategory.FUEL &&
+                    matchesLedgerPeriod(exp.expenseDateMillis, periodMode, anchorMonth)
+            }
+            val tPeriodEarnings = earnings.filter { earn ->
+                earn.truckId == truck.id &&
+                    matchesLedgerPeriod(earn.earningDateMillis, periodMode, anchorMonth)
+            }
+            val tAllFuelOdoMax = expenses
+                .asSequence()
+                .filter { it.truckId == truck.id && it.categoryEnum == ExpenseCategory.FUEL }
+                .mapNotNull { it.odometerMiles }
+                .maxOrNull() ?: 0L
+            val latestOdo = maxOf(truck.odometerMiles, tAllFuelOdoMax)
+
+            val totalGal = tPeriodFuel.sumOf { it.gallons ?: 0.0 }
+            val totalFuelCents = tPeriodFuel.sumOf { it.amountCents }
+            val pricedFills = tPeriodFuel.filter { (it.gallons ?: 0.0) > 0.0 && it.amountCents > 0L }
+            val pricedGal = pricedFills.sumOf { it.gallons ?: 0.0 }
+            val pricedCents = pricedFills.sumOf { it.amountCents }
+            val avgPpg = if (pricedGal > 0.0) (pricedCents / 100.0) / pricedGal else null
+
+            activeFuelGallonsSum += totalGal
+            activeFuelSpendSum += totalFuelCents
+            activePricedGallonsSum += pricedGal
+            activePricedSpendSum += pricedCents
+
+            // Prefer odometer span across fuel fill-ups; fall back to logged loaded miles
+            val odoFills = tPeriodFuel
+                .filter { (it.odometerMiles ?: 0L) > 0L }
+                .sortedWith(compareBy<Expense> { it.odometerMiles ?: 0L }.thenBy { it.expenseDateMillis })
+            val odoDelta = if (odoFills.size >= 2) {
+                ((odoFills.last().odometerMiles ?: 0L) - (odoFills.first().odometerMiles ?: 0L)).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val truckLoadedMiles = tPeriodEarnings.sumOf { it.loadedMiles ?: 0L }
+
+            val milesSource: FuelMilesSource
+            val trackedMiles: Long
+            val effGallonsForMpg: Double
+            val effSpendCentsForCpm: Long
+
+            when {
+                odoDelta > 0L -> {
+                    milesSource = FuelMilesSource.ODOMETER
+                    trackedMiles = odoDelta
+                    val afterOpeningFills = odoFills.drop(1)
+                    val spanGallons = afterOpeningFills.sumOf { it.gallons ?: 0.0 }
+                    val spanSpend = afterOpeningFills.sumOf { it.amountCents }
+                    effGallonsForMpg = if (spanGallons > 0.0) spanGallons else totalGal
+                    effSpendCentsForCpm = if (spanSpend > 0L) spanSpend else totalFuelCents
+                }
+                truckLoadedMiles > 0L -> {
+                    milesSource = FuelMilesSource.LOADED_MILES
+                    trackedMiles = truckLoadedMiles
+                    effGallonsForMpg = totalGal
+                    effSpendCentsForCpm = totalFuelCents
+                }
+                else -> {
+                    milesSource = FuelMilesSource.NONE
+                    trackedMiles = 0L
+                    effGallonsForMpg = 0.0
+                    effSpendCentsForCpm = 0L
+                }
+            }
+
+            val truckMpg = if (trackedMiles > 0L && effGallonsForMpg > 0.0) {
+                trackedMiles.toDouble() / effGallonsForMpg
+            } else {
+                null
+            }
+            val truckCpm = if (trackedMiles > 0L && effSpendCentsForCpm > 0L) {
+                (effSpendCentsForCpm / 100.0) / trackedMiles.toDouble()
+            } else {
+                null
+            }
+
+            if (truckMpg != null) {
+                blendedMilesSum += trackedMiles
+                blendedMpgGallonsSum += effGallonsForMpg
+            }
+            if (truckCpm != null) {
+                blendedCpmMilesSum += trackedMiles
+                blendedCpmSpendCentsSum += effSpendCentsForCpm
+            }
+
+            val tankRange = if (truckMpg != null && (truck.fuelTankGallons ?: 0.0) > 0.0) {
+                truckMpg * truck.fuelTankGallons!!
+            } else {
+                null
+            }
+
+            TruckFuelEfficiency(
+                truck = truck,
+                fillUpCount = tPeriodFuel.size,
+                totalGallons = totalGal,
+                totalFuelSpendCents = totalFuelCents,
+                avgPricePerGallon = avgPpg,
+                trackedMiles = trackedMiles,
+                milesSource = milesSource,
+                mpg = truckMpg,
+                fuelCostPerMile = truckCpm,
+                latestOdometerMiles = latestOdo,
+                estimatedTankRangeMiles = tankRange,
+            )
+        }.sortedWith(
+            compareByDescending<TruckFuelEfficiency> { it.mpg != null }
+                .thenByDescending { it.mpg ?: 0.0 }
+                .thenByDescending { it.totalFuelSpendCents }
+        )
+
+        val activeFleetBlendedMpg = if (blendedMilesSum > 0L && blendedMpgGallonsSum > 0.0) {
+            blendedMilesSum.toDouble() / blendedMpgGallonsSum
+        } else {
+            estMpg
+        }
+        val activeFleetFuelCpm = if (blendedCpmMilesSum > 0L && blendedCpmSpendCentsSum > 0L) {
+            (blendedCpmSpendCentsSum / 100.0) / blendedCpmMilesSum.toDouble()
+        } else {
+            fuelCpm
+        }
+        val activeFleetAvgPpg = if (activePricedGallonsSum > 0.0) {
+            (activePricedSpendSum / 100.0) / activePricedGallonsSum
+        } else {
+            avgFuelPpg
+        }
+        val activeFleetTrackedMiles = activeTruckFuelStats.sumOf { it.trackedMiles }
+            .takeIf { it > 0L } ?: periodLoadedMiles
+
+        // Owner-Operator P&L, IRS Schedule C Tax & IFTA Summary for selected period
+        val deductibleExpensesList = periodExpenses.filter { it.taxDeductible }
+        val nonDeductibleCents = (periodTotal - taxDeductible).coerceAtLeast(0L)
+        val taxableIncomeCents = (periodDriverTakeHome - taxDeductible).coerceAtLeast(0L)
+        // Standard IRS Schedule SE formula: 15.3% on 92.35% of net self-employment earnings
+        val seTaxCents = (taxableIncomeCents.toDouble() * 0.9235 * 0.153).roundToLong()
+        val receiptCoverageCount = deductibleExpensesList.count { it.hasReceiptPhoto }
+
+        val scheduleCLines = periodExpenses
+            .groupBy { it.categoryEnum.scheduleCLine }
+            .map { (lineLabel, list) ->
+                val deductibleSum = list.filter { it.taxDeductible }.sumOf { it.amountCents }
+                val totalSum = list.sumOf { it.amountCents }
+                ScheduleCTaxLineItem(
+                    lineLabel = lineLabel,
+                    categories = list.map { it.categoryEnum }.distinct(),
+                    deductibleCents = deductibleSum,
+                    totalCents = totalSum,
+                    entryCount = list.size,
+                    shareFraction = if (taxDeductible > 0L) {
+                        (deductibleSum.toFloat() / taxDeductible.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    },
+                )
+            }
+            .sortedWith(compareByDescending<ScheduleCTaxLineItem> { it.deductibleCents }.thenByDescending { it.totalCents })
+
+        val iftaStateMap = fuelExpenses
+            .filter { !it.stateCode.isNullOrBlank() }
+            .groupBy { it.stateCode!!.trim().uppercase() }
+        val iftaTotalGallons = fuelExpenses.sumOf { it.gallons ?: 0.0 }
+        val iftaUnassignedFills = fuelExpenses.count { it.stateCode.isNullOrBlank() }
+        val iftaStates = iftaStateMap
+            .map { (state, list) ->
+                val gal = list.sumOf { it.gallons ?: 0.0 }
+                val spend = list.sumOf { it.amountCents }
+                val pricedList = list.filter { (it.gallons ?: 0.0) > 0.0 && it.amountCents > 0L }
+                val pGal = pricedList.sumOf { it.gallons ?: 0.0 }
+                val pSpend = pricedList.sumOf { it.amountCents }
+                IftaStateReportItem(
+                    stateCode = state,
+                    gallons = gal,
+                    spendCents = spend,
+                    avgPricePerGallon = if (pGal > 0.0) (pSpend / 100.0) / pGal else null,
+                    fillCount = list.size,
+                    shareOfGallonsPercent = if (iftaTotalGallons > 0.0) {
+                        (gal / iftaTotalGallons) * 100.0
+                    } else {
+                        0.0
+                    },
+                )
+            }
+            .sortedWith(compareByDescending<IftaStateReportItem> { it.gallons }.thenByDescending { it.spendCents })
+
+        val taxReportSummary = TaxReportSummary(
+            grossRevenueCents = periodEarningsTotal,
+            carrierDeductionsCents = periodCarrierShare,
+            driverTakeHomeCents = periodDriverTakeHome,
+            totalExpensesCents = periodTotal,
+            taxDeductibleExpensesCents = taxDeductible,
+            nonDeductibleExpensesCents = nonDeductibleCents,
+            netOperatingProfitCents = periodNetProfit,
+            estimatedTaxableIncomeCents = taxableIncomeCents,
+            estimatedSelfEmploymentTaxCents = seTaxCents,
+            receiptCoverageCount = receiptCoverageCount,
+            deductibleExpenseCount = deductibleExpensesList.size,
+            scheduleCLines = scheduleCLines,
+            iftaStates = iftaStates,
+            iftaTotalGallons = iftaTotalGallons,
+            iftaTotalFuelSpendCents = fuelSpend,
+            iftaUnassignedStateFills = iftaUnassignedFills,
+            iftaEstimatedMpg = activeFleetBlendedMpg,
+        )
+
         return FleetUiData(
             trucks = trucks,
             expenses = expenses,
@@ -498,7 +804,10 @@ class FleetViewModel(
             filteredAvgDriverPercent = filteredAvgDriverPct,
             periodEarningCategoryCounts = periodEarningCategoryCounts,
             recurringBills = bills,
-            selectedMonthKey = expFilter.monthKey,
+            periodMode = periodMode,
+            periodDisplayLabel = formatPeriodLabel(periodMode, anchorMonth),
+            periodSubtitle = formatPeriodSubtitle(periodMode, anchorMonth),
+            selectedMonthKey = if (periodMode == LedgerPeriodMode.ALL_TIME) null else anchorMonth,
             activeMonthKey = anchorMonth,
             selectedTruckId = expFilter.truckId,
             selectedCategories = expFilter.selectedCategories,
@@ -527,8 +836,8 @@ class FleetViewModel(
             averageFuelPricePerGallon = avgFuelPpg,
             fuelFillUpCount = fuelFillCount,
             fuelShareOfSpendPercent = fuelSharePct,
-            estimatedFleetMpg = estMpg,
-            fuelCostPerMile = fuelCpm,
+            estimatedFleetMpg = activeFleetBlendedMpg,
+            fuelCostPerMile = activeFleetFuelCpm,
             fuelByState = fuelByState,
             previousMonthTotalCents = previousMonthTotal,
             monthOverMonthChangePercent = momChangePct,
@@ -537,6 +846,13 @@ class FleetViewModel(
             activeFleetOdometerMiles = activeFleetOdo,
             activeFleetFixedMonthlyCents = activeFleetFixedMonthly,
             avgSpendPerActiveTruckCents = avgSpendPerActiveTruck,
+            activeTruckFuelStats = activeTruckFuelStats,
+            activeFleetBlendedMpg = activeFleetBlendedMpg,
+            activeFleetFuelCostPerMile = activeFleetFuelCpm,
+            activeFleetTrackedMiles = activeFleetTrackedMiles,
+            activeFleetFuelGallons = activeFuelGallonsSum,
+            activeFleetFuelSpendCents = activeFuelSpendSum,
+            activeFleetAvgFuelPpg = activeFleetAvgPpg,
             categoryBreakdown = breakdown,
             earningCategoryBreakdown = earningBreakdown,
             sixMonthTrend = trend,
@@ -545,23 +861,50 @@ class FleetViewModel(
             paidBillsThisMonthCount = paidCount,
             unpaidBillsTotalCents = unpaidTotal,
             truckSummaries = truckSummaries,
+            taxReportSummary = taxReportSummary,
         )
     }
 
     // --- SHARED & EXPENSE FILTERS ---
 
+    fun selectPeriodMode(mode: LedgerPeriodMode) {
+        _periodMode.value = mode
+    }
+
     fun selectPreviousMonth() {
-        val current = _selectedMonthKey.value ?: currentMonthKey()
-        _selectedMonthKey.value = shiftMonthKey(current, -1)
+        val current = _anchorMonthKey.value
+        val step = when (_periodMode.value) {
+            LedgerPeriodMode.MONTH -> -1
+            LedgerPeriodMode.QUARTER -> -3
+            LedgerPeriodMode.YTD -> -12
+            LedgerPeriodMode.ALL_TIME -> {
+                _periodMode.value = LedgerPeriodMode.MONTH
+                -1
+            }
+        }
+        _anchorMonthKey.value = shiftMonthKey(current, step)
     }
 
     fun selectNextMonth() {
-        val current = _selectedMonthKey.value ?: currentMonthKey()
-        _selectedMonthKey.value = shiftMonthKey(current, 1)
+        val current = _anchorMonthKey.value
+        val step = when (_periodMode.value) {
+            LedgerPeriodMode.MONTH -> 1
+            LedgerPeriodMode.QUARTER -> 3
+            LedgerPeriodMode.YTD -> 12
+            LedgerPeriodMode.ALL_TIME -> {
+                _periodMode.value = LedgerPeriodMode.MONTH
+                1
+            }
+        }
+        _anchorMonthKey.value = shiftMonthKey(current, step)
     }
 
     fun toggleAllTime() {
-        _selectedMonthKey.value = if (_selectedMonthKey.value == null) currentMonthKey() else null
+        _periodMode.value = if (_periodMode.value == LedgerPeriodMode.ALL_TIME) {
+            LedgerPeriodMode.MONTH
+        } else {
+            LedgerPeriodMode.ALL_TIME
+        }
     }
 
     fun selectTruckFilter(truckId: String?) {
@@ -666,6 +1009,36 @@ class FleetViewModel(
                 },
             )
         }
+    }
+
+    fun attachExpenseReceipt(
+        expenseId: String,
+        expenseTitle: String,
+        receiptPhotoBase64: String?,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.attachExpenseReceipt(currentUserId, expenseId, receiptPhotoBase64)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = if (receiptPhotoBase64.isNullOrBlank()) {
+                        "Receipt photo removed"
+                    } else {
+                        "Receipt photo attached to \"$expenseTitle\""
+                    }
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to attach receipt photo"
+                },
+            )
+        }
+    }
+
+    fun showMessage(message: String) {
+        _snackbarMessage.value = message
     }
 
     fun saveEarning(earning: Earning, isEdit: Boolean, onSuccess: () -> Unit) {
@@ -829,6 +1202,8 @@ class FleetViewModel(
     )
 
     private data class ExpenseFilterState(
+        val periodMode: LedgerPeriodMode,
+        val anchorMonthKey: String,
         val monthKey: String?,
         val truckId: String?,
         val selectedCategories: Set<ExpenseCategory>,

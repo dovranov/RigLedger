@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,14 +13,18 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.LocalShipping
@@ -27,11 +32,16 @@ import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Menu
@@ -52,6 +62,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -71,6 +83,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,12 +104,18 @@ import com.example.data.ExpenseCategory
 import com.example.data.FleetRepository
 import com.example.data.RecurringBill
 import com.example.data.Truck
+import com.example.data.formatCurrency
+import com.example.data.formatDateShort
 import com.example.ui.ai.FleetAiAdvisorSheet
 import com.example.ui.bills.BillsScreen
+import com.example.ui.components.ReceiptPhotoViewerDialog
+import com.example.ui.components.rememberCameraReceiptCapture
 import com.example.ui.dashboard.OverviewScreen
 import com.example.ui.earnings.EarningsScreen
 import com.example.ui.expenses.ExpensesLedgerScreen
 import com.example.ui.fleet.FleetScreen
+import com.example.ui.fuel.FuelCalculatorScreen
+import com.example.ui.reports.ReportsScreen
 import com.example.ui.sheets.BillFormSheet
 import com.example.ui.sheets.EarningFormSheet
 import com.example.ui.sheets.ExpenseFormSheet
@@ -118,6 +137,8 @@ enum class MainTab(
     EARNINGS("earnings", R.string.nav_earnings, Icons.Rounded.TrendingUp, Icons.Outlined.TrendingUp),
     BILLS("bills", R.string.nav_bills, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
     FLEET("fleet", R.string.nav_fleet, Icons.Rounded.LocalShipping, Icons.Outlined.LocalShipping),
+    FUEL_CALC("fuel_calc", R.string.nav_fuel_calc, Icons.Rounded.Calculate, Icons.Outlined.Calculate),
+    REPORTS("reports", R.string.nav_reports, Icons.Rounded.Assessment, Icons.Outlined.Assessment),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -125,6 +146,9 @@ enum class MainTab(
 fun MainShell(
     currentUser: FirebaseUser,
     onSignedOut: () -> Unit,
+    isDarkTheme: Boolean = false,
+    isUsingSystemTheme: Boolean = true,
+    onToggleDarkTheme: (Boolean) -> Unit = {},
 ) {
     val currentUserId = currentUser.uid
     val viewModel: FleetViewModel = viewModel(
@@ -185,6 +209,33 @@ fun MainShell(
 
     var showBillSheet by remember { mutableStateOf(false) }
     var editingBill by remember { mutableStateOf<RecurringBill?>(null) }
+
+    // Direct camera receipt capture & full-screen viewer for specific expense entries
+    var cameraTargetExpense by remember { mutableStateOf<Expense?>(null) }
+    var viewingReceiptExpenseId by remember { mutableStateOf<String?>(null) }
+
+    val launchReceiptCameraForExpense = rememberCameraReceiptCapture(
+        onCaptured = { _, base64 ->
+            val target = cameraTargetExpense
+            cameraTargetExpense = null
+            if (target != null) {
+                viewModel.attachExpenseReceipt(
+                    expenseId = target.id,
+                    expenseTitle = target.title,
+                    receiptPhotoBase64 = base64,
+                )
+            }
+        },
+        onError = { errMsg ->
+            cameraTargetExpense = null
+            viewModel.showMessage(errMsg)
+        },
+    )
+
+    val startCameraCaptureForExpense: (Expense) -> Unit = { expense ->
+        cameraTargetExpense = expense
+        launchReceiptCameraForExpense()
+    }
 
     LaunchedEffect(snackbarMessage) {
         snackbarMessage?.let { message ->
@@ -425,6 +476,82 @@ fun MainShell(
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
+                            // Dedicated Dark / Light Theme Switch Row (stays open for live preview)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .toggleable(
+                                        value = isDarkTheme,
+                                        role = Role.Switch,
+                                        onValueChange = onToggleDarkTheme,
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .testTag("nav_menu_theme_toggle"),
+                            ) {
+                                Crossfade(
+                                    targetState = isDarkTheme,
+                                    label = "theme_toggle_icon",
+                                ) { dark ->
+                                    Icon(
+                                        imageVector = if (dark) {
+                                            Icons.Rounded.DarkMode
+                                        } else {
+                                            Icons.Rounded.LightMode
+                                        },
+                                        contentDescription = stringResource(R.string.cd_toggle_dark_mode),
+                                        tint = if (dark) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.theme_dark_mode_label),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = when {
+                                            isUsingSystemTheme && isDarkTheme ->
+                                                stringResource(R.string.theme_status_system_dark)
+                                            isUsingSystemTheme && !isDarkTheme ->
+                                                stringResource(R.string.theme_status_system_light)
+                                            isDarkTheme ->
+                                                stringResource(R.string.theme_status_dark)
+                                            else ->
+                                                stringResource(R.string.theme_status_light)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = isDarkTheme,
+                                    onCheckedChange = null,
+                                    thumbContent = {
+                                        Icon(
+                                            imageVector = if (isDarkTheme) {
+                                                Icons.Rounded.DarkMode
+                                            } else {
+                                                Icons.Rounded.LightMode
+                                            },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(SwitchDefaults.IconSize),
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("theme_mode_switch"),
+                                )
+                            }
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
                             // Profile & Sign Out item
                             DropdownMenuItem(
                                 text = { Text("Profile & Sign Out") },
@@ -447,46 +574,58 @@ fun MainShell(
             )
         },
                 floatingActionButton = {
-                    val isEarningsTab = selectedTab == MainTab.EARNINGS
-                    ExtendedFloatingActionButton(
-                        onClick = {
-                            when (selectedTab) {
-                                MainTab.EARNINGS -> openNewEarning(EarningCategory.FREIGHT_LOAD, null)
-                                MainTab.BILLS -> {
-                                    editingBill = null
-                                    showBillSheet = true
+                    if (selectedTab != MainTab.REPORTS) {
+                        val isEarningsTab = selectedTab == MainTab.EARNINGS
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                when (selectedTab) {
+                                    MainTab.EARNINGS -> openNewEarning(EarningCategory.FREIGHT_LOAD, null)
+                                    MainTab.BILLS -> {
+                                        editingBill = null
+                                        showBillSheet = true
+                                    }
+                                    MainTab.FLEET -> {
+                                        editingTruck = null
+                                        showTruckSheet = true
+                                    }
+                                    else -> openNewExpense(ExpenseCategory.FUEL, null)
                                 }
-                                MainTab.FLEET -> {
-                                    editingTruck = null
-                                    showTruckSheet = true
-                                }
-                                else -> openNewExpense(ExpenseCategory.FUEL, null)
-                            }
-                        },
-                        containerColor = if (isEarningsTab) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        contentColor = if (isEarningsTab) {
-                            MaterialTheme.colorScheme.onSecondary
-                        } else {
-                            MaterialTheme.colorScheme.onPrimary
-                        },
-                        icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                        text = {
-                            Text(
-                                text = when (selectedTab) {
-                                    MainTab.EARNINGS -> stringResource(R.string.action_log_earning)
-                                    MainTab.BILLS -> stringResource(R.string.action_add_bill)
-                                    MainTab.FLEET -> stringResource(R.string.action_add_truck)
-                                    else -> stringResource(R.string.action_log_expense)
-                                },
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        },
-                        modifier = Modifier.testTag("fab_primary_action"),
-                    )
+                            },
+                            containerColor = if (isEarningsTab) {
+                                MaterialTheme.colorScheme.secondary
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = if (isEarningsTab) {
+                                MaterialTheme.colorScheme.onSecondary
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selectedTab == MainTab.FUEL_CALC) {
+                                        Icons.Rounded.LocalGasStation
+                                    } else {
+                                        Icons.Rounded.Add
+                                    },
+                                    contentDescription = null,
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = when (selectedTab) {
+                                        MainTab.EARNINGS -> stringResource(R.string.action_log_earning)
+                                        MainTab.BILLS -> stringResource(R.string.action_add_bill)
+                                        MainTab.FLEET -> stringResource(R.string.action_add_truck)
+                                        MainTab.FUEL_CALC -> stringResource(R.string.action_log_fuel)
+                                        else -> stringResource(R.string.action_log_expense)
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
+                            modifier = Modifier.testTag("fab_primary_action"),
+                        )
+                    }
                 },
             ) { innerPadding ->
                 Box(
@@ -547,11 +686,18 @@ fun MainShell(
                                         editingExpense = expense
                                         showExpenseSheet = true
                                     },
+                                    onCaptureReceiptClick = startCameraCaptureForExpense,
+                                    onViewReceiptClick = { expense ->
+                                        viewingReceiptExpenseId = expense.id
+                                    },
                                     onLogBillPaid = { bill -> viewModel.logBillPaid(bill, data.trucks) },
                                     onOpenAllExpenses = { selectedTab = MainTab.EXPENSES },
                                     onOpenEarnings = { selectedTab = MainTab.EARNINGS },
                                     onOpenBills = { selectedTab = MainTab.BILLS },
                                     onOpenFleet = { selectedTab = MainTab.FLEET },
+                                    onOpenFuelCalculator = { selectedTab = MainTab.FUEL_CALC },
+                                    onOpenReports = { selectedTab = MainTab.REPORTS },
+                                    onSelectPeriodMode = viewModel::selectPeriodMode,
                                     onOpenAddExpense = { openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId) },
                                     onOpenAddEarning = {
                                         openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId)
@@ -572,6 +718,7 @@ fun MainShell(
                                     onPreviousMonth = viewModel::selectPreviousMonth,
                                     onNextMonth = viewModel::selectNextMonth,
                                     onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectPeriodMode = viewModel::selectPeriodMode,
                                     onSelectTruckFilter = viewModel::selectTruckFilter,
                                     onToggleCategoryFilter = viewModel::toggleExpenseCategoryFilter,
                                     onSelectSortOrder = viewModel::updateExpenseSortOrder,
@@ -580,6 +727,10 @@ fun MainShell(
                                     onExpenseClick = { expense ->
                                         editingExpense = expense
                                         showExpenseSheet = true
+                                    },
+                                    onCaptureReceiptClick = startCameraCaptureForExpense,
+                                    onViewReceiptClick = { expense ->
+                                        viewingReceiptExpenseId = expense.id
                                     },
                                     onAddExpenseClick = {
                                         openNewExpense(
@@ -594,6 +745,7 @@ fun MainShell(
                                     onPreviousMonth = viewModel::selectPreviousMonth,
                                     onNextMonth = viewModel::selectNextMonth,
                                     onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectPeriodMode = viewModel::selectPeriodMode,
                                     onSelectTruckFilter = viewModel::selectTruckFilter,
                                     onToggleCategoryFilter = viewModel::toggleEarningCategoryFilter,
                                     onSelectSortOrder = viewModel::updateEarningSortOrder,
@@ -642,6 +794,39 @@ fun MainShell(
                                     onLogExpenseForTruck = { truck ->
                                         openNewExpense(ExpenseCategory.FUEL, truck.id)
                                     },
+                                )
+
+                                MainTab.FUEL_CALC -> FuelCalculatorScreen(
+                                    data = data,
+                                    isSaving = isSaving,
+                                    onPreviousMonth = viewModel::selectPreviousMonth,
+                                    onNextMonth = viewModel::selectNextMonth,
+                                    onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectPeriodMode = viewModel::selectPeriodMode,
+                                    onSaveCalculatedFuelExpense = { expense ->
+                                        viewModel.saveExpense(expense, isEdit = false) {}
+                                    },
+                                    onLogFuelForTruck = { truck ->
+                                        openNewExpense(ExpenseCategory.FUEL, truck.id)
+                                    },
+                                    onAddTruckClick = {
+                                        editingTruck = null
+                                        showTruckSheet = true
+                                    },
+                                )
+
+                                MainTab.REPORTS -> ReportsScreen(
+                                    data = data,
+                                    onSelectPeriodMode = viewModel::selectPeriodMode,
+                                    onPreviousPeriod = viewModel::selectPreviousMonth,
+                                    onNextPeriod = viewModel::selectNextMonth,
+                                    onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectTruckFilter = viewModel::selectTruckFilter,
+                                    onOpenExpenses = { selectedTab = MainTab.EXPENSES },
+                                    onOpenFuelLog = {
+                                        openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId)
+                                    },
+                                    onShowMessage = viewModel::showMessage,
                                 )
                             }
 
@@ -799,6 +984,32 @@ fun MainShell(
                                         viewModel.deleteRecurringBill(billId) {
                                             showBillSheet = false
                                         }
+                                    },
+                                )
+                            }
+
+                            // Full-screen receipt photo viewer for a specific expense entry
+                            val viewingExpense = viewingReceiptExpenseId?.let { id ->
+                                data.expenses.firstOrNull { it.id == id }
+                            }
+                            val viewingBase64 = viewingExpense?.receiptPhotoBase64
+                            if (viewingExpense != null && !viewingBase64.isNullOrBlank()) {
+                                ReceiptPhotoViewerDialog(
+                                    title = viewingExpense.title,
+                                    subtitle = "${formatCurrency(viewingExpense.amountCents)} · ${formatDateShort(viewingExpense.expenseDateMillis)}",
+                                    receiptPhotoBase64 = viewingBase64,
+                                    onDismiss = { viewingReceiptExpenseId = null },
+                                    onRetakeWithCamera = {
+                                        viewingReceiptExpenseId = null
+                                        startCameraCaptureForExpense(viewingExpense)
+                                    },
+                                    onRemovePhoto = {
+                                        viewingReceiptExpenseId = null
+                                        viewModel.attachExpenseReceipt(
+                                            expenseId = viewingExpense.id,
+                                            expenseTitle = viewingExpense.title,
+                                            receiptPhotoBase64 = null,
+                                        )
                                     },
                                 )
                             }

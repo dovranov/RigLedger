@@ -16,8 +16,11 @@
     <string name="nav_earnings">Earnings</string>
     <string name="nav_bills">Bills</string>
     <string name="nav_fleet">Fleet</string>
+    <string name="nav_fuel_calc">MPG &amp; Fuel Calc</string>
+    <string name="nav_reports">Tax &amp; IFTA Reports</string>
 
     <string name="action_log_expense">Log Expense</string>
+    <string name="action_log_fuel">Log Fuel</string>
     <string name="action_log_earning">Log Earning</string>
     <string name="action_add_truck">Add Truck</string>
     <string name="action_add_bill">Add Bill</string>
@@ -42,4 +45,41 @@
     <string name="cd_next_month">Next month</string>
     <string name="cd_close">Close</string>
     <string name="cd_clear_search">Clear search</string>
+
+    <string name="receipt_photo_section_title">Receipt Photo</string>
+    <string name="receipt_photo_take_button">Take Receipt Photo</string>
+    <string name="receipt_photo_gallery_button">Gallery</string>
+    <string name="receipt_photo_retake_button">Retake</string>
+    <string name="receipt_photo_remove_button">Remove</string>
+    <string name="receipt_photo_scan_ai_button">Scan with AI</string>
+    <string name="receipt_photo_attached_badge">Receipt</string>
+    <string name="cd_capture_receipt_photo">Capture receipt photo with camera</string>
+    <string name="cd_view_receipt_photo">View attached receipt photo</string>
+    <string name="camera_permission_denied">Camera permission is needed to capture receipt photos.</string>
+
+    <string name="theme_dark_mode_label">Dark Mode</string>
+    <string name="theme_status_dark">Dark theme active</string>
+    <string name="theme_status_light">Light theme active</string>
+    <string name="theme_status_system_dark">System · Dark</string>
+    <string name="theme_status_system_light">System · Light</string>
+    <string name="cd_toggle_dark_mode">Toggle dark mode</string>
+
+    <string name="fuel_calc_title">MPG &amp; Fuel Cost Calculator</string>
+    <string name="fuel_calc_subtitle">Calculate live MPG, fuel $/mile &amp; compare active trucks</string>
+    <string name="fuel_calc_mode_miles">Miles Driven</string>
+    <string name="fuel_calc_mode_odometer">Odometer</string>
+    <string name="fuel_calc_cost_ppg">Price / Gal</string>
+    <string name="fuel_calc_cost_total">Total Spend</string>
+    <string name="fuel_calc_log_button">Save Fuel Fill-Up</string>
+    <string name="fuel_calc_reset_button">Reset</string>
+    <string name="fuel_calc_open_button">MPG Calc</string>
+
+    <string name="period_month">Month</string>
+    <string name="period_quarter">Quarter</string>
+    <string name="period_ytd">YTD</string>
+    <string name="reports_title">Tax, IFTA &amp; P&amp;L Reports</string>
+    <string name="reports_share_pdf">Share PDF</string>
+    <string name="reports_export_csv">Export CSV</string>
+    <string name="reports_export_ifta_csv">IFTA CSV</string>
+    <string name="reports_copy_summary">Copy Text Summary</string>
 </resources>

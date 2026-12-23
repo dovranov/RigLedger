@@ -167,6 +167,10 @@
           "type": "string",
           "description": "Optional two-letter state/province code for IFTA tracking."
         },
+        "receiptPhotoBase64": {
+          "type": "string",
+          "description": "Optional compressed Base64-encoded JPEG receipt photo attached to this expense (max 450000 chars)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

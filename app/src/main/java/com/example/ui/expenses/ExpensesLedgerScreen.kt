@@ -50,6 +50,7 @@ import com.example.R
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.ExpenseSortOrder
+import com.example.data.LedgerPeriodMode
 import com.example.data.formatCurrency
 import com.example.data.formatMonthLabel
 import com.example.ui.components.EmptyLedgerBanner
@@ -70,12 +71,15 @@ fun ExpensesLedgerScreen(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onToggleAllTime: () -> Unit,
+    onSelectPeriodMode: (LedgerPeriodMode) -> Unit = {},
     onSelectTruckFilter: (String?) -> Unit,
     onToggleCategoryFilter: (ExpenseCategory?) -> Unit,
     onSelectSortOrder: (ExpenseSortOrder) -> Unit,
     onClearFilters: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onExpenseClick: (Expense) -> Unit,
+    onCaptureReceiptClick: (Expense) -> Unit,
+    onViewReceiptClick: (Expense) -> Unit,
     onAddExpenseClick: () -> Unit,
 ) {
     val filteredCount = data.filteredExpenses.size
@@ -109,13 +113,17 @@ fun ExpensesLedgerScreen(
                     onPreviousMonth = onPreviousMonth,
                     onNextMonth = onNextMonth,
                     onToggleAllTime = onToggleAllTime,
+                    periodMode = data.periodMode,
+                    onSelectPeriodMode = onSelectPeriodMode,
                 )
             }
 
             // Live Total Sum Calculation Hero Card
             item(key = "ledger_total_hero") {
                 ExpenseTotalSummaryCard(
-                    periodLabel = data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All Time",
+                    periodLabel = data.periodDisplayLabel.ifBlank {
+                        data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All Time"
+                    },
                     selectedCategories = data.selectedCategories,
                     filteredTotalCents = filteredTotal,
                     filteredCount = filteredCount,
@@ -297,6 +305,8 @@ fun ExpensesLedgerScreen(
                     ExpenseListCard(
                         expense = expense,
                         onClick = { onExpenseClick(expense) },
+                        onCaptureReceiptClick = { onCaptureReceiptClick(expense) },
+                        onViewReceiptClick = { onViewReceiptClick(expense) },
                     )
                 }
             }

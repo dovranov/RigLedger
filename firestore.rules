@@ -156,6 +156,7 @@ service cloud.firestore {
         (!('gallons' in data) || data.gallons == null || (data.gallons is number && data.gallons >= 0 && data.gallons <= 10000)) &&
         (!('odometerMiles' in data) || data.odometerMiles == null || (data.odometerMiles is int && data.odometerMiles >= 0 && data.odometerMiles <= 5000000)) &&
         (!('stateCode' in data) || data.stateCode == null || (data.stateCode is string && data.stateCode.size() <= 10)) &&
+        (!('receiptPhotoBase64' in data) || data.receiptPhotoBase64 == null || (data.receiptPhotoBase64 is string && data.receiptPhotoBase64.size() <= 450000)) &&
         data.createdAt is timestamp &&
         data.createdAt <= request.time &&
         data.updatedAt is timestamp &&
@@ -330,6 +331,7 @@ service cloud.firestore {
             'gallons',
             'odometerMiles',
             'stateCode',
+            'receiptPhotoBase64',
             'createdAt',
             'updatedAt'
           ]) &&
@@ -358,8 +360,11 @@ service cloud.firestore {
               'gallons',
               'odometerMiles',
               'stateCode',
+              'receiptPhotoBase64',
               'updatedAt'
             ]) ||
+            // Action: Attach, replace, or remove receipt photo
+            incoming().diff(existing()).affectedKeys().hasOnly(['receiptPhotoBase64', 'updatedAt']) ||
             // Action: Toggle tax deductible flag
             incoming().diff(existing()).affectedKeys().hasOnly(['taxDeductible', 'updatedAt'])
           ) &&

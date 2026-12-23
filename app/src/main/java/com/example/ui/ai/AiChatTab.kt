@@ -216,7 +216,9 @@ fun AiChatTab(
         ) {
             if (advisorState.messages.isEmpty() && !advisorState.isLoading) {
                 item(key = "chat_welcome") {
-                    val periodLabel = fleetData.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All Time"
+                    val periodLabel = fleetData.periodDisplayLabel.ifBlank {
+                        fleetData.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All Time"
+                    }
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,

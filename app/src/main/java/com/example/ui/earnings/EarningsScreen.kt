@@ -57,6 +57,7 @@ import com.example.R
 import com.example.data.Earning
 import com.example.data.EarningCategory
 import com.example.data.ExpenseSortOrder
+import com.example.data.LedgerPeriodMode
 import com.example.data.SettlementStatus
 import com.example.data.formatCurrency
 import com.example.data.formatDateChip
@@ -85,6 +86,7 @@ fun EarningsScreen(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onToggleAllTime: () -> Unit,
+    onSelectPeriodMode: (LedgerPeriodMode) -> Unit = {},
     onSelectTruckFilter: (String?) -> Unit,
     onToggleCategoryFilter: (EarningCategory?) -> Unit,
     onSelectSortOrder: (ExpenseSortOrder) -> Unit,
@@ -118,6 +120,8 @@ fun EarningsScreen(
                     onPreviousMonth = onPreviousMonth,
                     onNextMonth = onNextMonth,
                     onToggleAllTime = onToggleAllTime,
+                    periodMode = data.periodMode,
+                    onSelectPeriodMode = onSelectPeriodMode,
                 )
             }
 
@@ -319,7 +323,9 @@ private fun EarningsHeroCard(
     hasActiveFilters: Boolean,
     onClearFilters: () -> Unit,
 ) {
-    val periodLabel = data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All Time"
+    val periodLabel = data.periodDisplayLabel.ifBlank {
+        data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All Time"
+    }
     val scopeTitle = when {
         data.selectedEarningCategories.isEmpty() -> "$periodLabel · Driver Take-Home"
         data.selectedEarningCategories.size == 1 -> "$periodLabel · ${data.selectedEarningCategories.first().label}"

@@ -324,6 +324,51 @@ test("Owner can create and update expenses linked to existing truck or FLEET_GEN
     })
   );
 
+  // Partial update: attach receipt photo directly to a specific expense entry
+  const sampleBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_fuel_1").update({
+      receiptPhotoBase64: sampleBase64,
+      updatedAt: pastDate(800),
+    })
+  );
+
+  // Create expense with receiptPhotoBase64 included
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_with_receipt").set({
+      userId: ALICE_UID,
+      truckId: "truck_104",
+      truckName: "Unit #104",
+      category: "REPAIRS",
+      title: "TA Truck Service Receipt",
+      amountCents: 42500,
+      expenseDateMillis: Date.now() - 1800000,
+      paymentMethod: "CREDIT_CARD",
+      recurring: false,
+      taxDeductible: true,
+      receiptPhotoBase64: sampleBase64,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject oversized receiptPhotoBase64 (> 450,000 chars)
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_fuel_1").update({
+      receiptPhotoBase64: "A".repeat(450001),
+      updatedAt: pastDate(600),
+    })
+  );
+
+  // Cross-user cannot attach receipt photo to Alice's expense
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_fuel_1").update({
+      receiptPhotoBase64: sampleBase64,
+      updatedAt: pastDate(500),
+    })
+  );
+
   // Query matching Kotlin repository observeExpenses()
   await assertSucceeds(
     aliceDb
