@@ -29,7 +29,9 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Assessment
@@ -46,7 +48,10 @@ import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +63,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -102,7 +110,9 @@ import com.example.data.EarningCategory
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.FleetRepository
+import com.example.data.MaintenanceItem
 import com.example.data.RecurringBill
+import com.example.data.ThemePreferenceStore
 import com.example.data.Truck
 import com.example.data.formatCurrency
 import com.example.data.formatDateShort
@@ -115,31 +125,43 @@ import com.example.ui.earnings.EarningsScreen
 import com.example.ui.expenses.ExpensesLedgerScreen
 import com.example.ui.fleet.FleetScreen
 import com.example.ui.fuel.FuelCalculatorScreen
+import com.example.ui.maintenance.MaintenanceScreen
+import com.example.ui.quote.LoadQuoteScreen
 import com.example.ui.reports.ReportsScreen
+import com.example.ui.search.GlobalSearchDialog
 import com.example.ui.sheets.BillFormSheet
 import com.example.ui.sheets.EarningFormSheet
 import com.example.ui.sheets.ExpenseFormSheet
+import com.example.ui.sheets.MaintenanceFormSheet
 import com.example.ui.sheets.TruckFormSheet
 import com.example.viewmodel.FleetAiViewModel
 import com.example.viewmodel.FleetViewModel
 import com.example.viewmodel.UiState
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 enum class MainTab(
     val route: String,
     val labelRes: Int,
+    val shortLabelRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
+    val isPrimaryBottomNav: Boolean = false,
 ) {
-    OVERVIEW("overview", R.string.nav_overview, Icons.Rounded.Dashboard, Icons.Outlined.Dashboard),
-    EXPENSES("expenses", R.string.nav_expenses, Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong),
-    EARNINGS("earnings", R.string.nav_earnings, Icons.Rounded.TrendingUp, Icons.Outlined.TrendingUp),
-    BILLS("bills", R.string.nav_bills, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
-    FLEET("fleet", R.string.nav_fleet, Icons.Rounded.LocalShipping, Icons.Outlined.LocalShipping),
-    FUEL_CALC("fuel_calc", R.string.nav_fuel_calc, Icons.Rounded.Calculate, Icons.Outlined.Calculate),
-    REPORTS("reports", R.string.nav_reports, Icons.Rounded.Assessment, Icons.Outlined.Assessment),
+    OVERVIEW("overview", R.string.nav_overview, R.string.nav_short_overview, Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, isPrimaryBottomNav = true),
+    EXPENSES("expenses", R.string.nav_expenses, R.string.nav_short_expenses, Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong, isPrimaryBottomNav = true),
+    EARNINGS("earnings", R.string.nav_earnings, R.string.nav_short_earnings, Icons.Rounded.TrendingUp, Icons.Outlined.TrendingUp, isPrimaryBottomNav = true),
+    LOAD_QUOTE("load_quote", R.string.nav_load_quote, R.string.nav_short_quote, Icons.Rounded.Route, Icons.Outlined.Route, isPrimaryBottomNav = true),
+    MAINTENANCE("maintenance", R.string.nav_maintenance, R.string.nav_maintenance, Icons.Rounded.VerifiedUser, Icons.Outlined.VerifiedUser),
+    BILLS("bills", R.string.nav_bills, R.string.nav_bills, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
+    FLEET("fleet", R.string.nav_fleet, R.string.nav_fleet, Icons.Rounded.LocalShipping, Icons.Outlined.LocalShipping),
+    FUEL_CALC("fuel_calc", R.string.nav_fuel_calc, R.string.nav_fuel_calc, Icons.Rounded.Calculate, Icons.Outlined.Calculate),
+    REPORTS("reports", R.string.nav_reports, R.string.nav_reports, Icons.Rounded.Assessment, Icons.Outlined.Assessment),
 }
+
+private val PRIMARY_BOTTOM_TABS = MainTab.entries.filter { it.isPrimaryBottomNav }
+private val SECONDARY_MENU_TABS = MainTab.entries.filter { !it.isPrimaryBottomNav }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -185,9 +207,12 @@ fun MainShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val prefStore = remember(context) { ThemePreferenceStore(context) }
+    val isOverviewRoadView by prefStore.overviewRoadViewFlow.collectAsStateWithLifecycle(initialValue = false)
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.OVERVIEW) }
     var showNavDropdown by remember { mutableStateOf(false) }
+    var showGlobalSearch by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var showAiAdvisorSheet by remember { mutableStateOf(false) }
     var aiHubInitialTab by remember { mutableStateOf(AiHubTab.CHAT) }
@@ -209,6 +234,9 @@ fun MainShell(
 
     var showBillSheet by remember { mutableStateOf(false) }
     var editingBill by remember { mutableStateOf<RecurringBill?>(null) }
+
+    var showMaintenanceSheet by remember { mutableStateOf(false) }
+    var editingMaintenance by remember { mutableStateOf<MaintenanceItem?>(null) }
 
     // Direct camera receipt capture & full-screen viewer for specific expense entries
     var cameraTargetExpense by remember { mutableStateOf<Expense?>(null) }
@@ -308,6 +336,17 @@ fun MainShell(
                 },
                 actions = {
                     IconButton(
+                        onClick = { showGlobalSearch = true },
+                        modifier = Modifier.testTag("open_global_search_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = stringResource(R.string.cd_global_search),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    IconButton(
                         onClick = {
                             aiHubInitialTab = AiHubTab.CHAT
                             aiHubInitialRole = null
@@ -322,16 +361,25 @@ fun MainShell(
                         )
                     }
 
-                    // Combined Upper-Right Navigation & Profile Dropdown Menu
+                    // Combined Upper-Right More Tools & Profile Dropdown Menu
+                    val isSecondaryTabActive = !selectedTab.isPrimaryBottomNav
                     Box(modifier = Modifier.padding(end = 6.dp)) {
                         Surface(
                             onClick = { showNavDropdown = true },
                             shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = if (isSecondaryTabActive) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
                             modifier = Modifier
                                 .border(
                                     1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant,
+                                    if (isSecondaryTabActive) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
                                     RoundedCornerShape(24.dp),
                                 )
                                 .testTag("account_menu_button"),
@@ -420,8 +468,15 @@ fun MainShell(
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-                            // Navigation Destinations: Overview, Expenses, Earnings, Bills, Fleet
-                            MainTab.entries.forEach { tab ->
+                            // Secondary Tools: Bills, Fleet, MPG & Fuel Calc, Tax & IFTA Reports
+                            Text(
+                                text = "TOOLS & MORE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                            SECONDARY_MENU_TABS.forEach { tab ->
                                 val isSelected = selectedTab == tab
                                 DropdownMenuItem(
                                     text = {
@@ -573,13 +628,54 @@ fun MainShell(
                 },
             )
         },
-                floatingActionButton = {
-                    if (selectedTab != MainTab.REPORTS) {
+        bottomBar = {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                modifier = Modifier.testTag("bottom_navigation_bar"),
+            ) {
+                PRIMARY_BOTTOM_TABS.forEach { tab ->
+                    val isSelected = selectedTab == tab
+                    NavigationBarItem(
+                        selected = isSelected,
+                        onClick = { selectedTab = tab },
+                        icon = {
+                            Icon(
+                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = stringResource(tab.labelRes),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = stringResource(tab.shortLabelRes),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        modifier = Modifier.testTag("bottom_nav_${tab.route}"),
+                    )
+                }
+            }
+        },
+        floatingActionButton = {
+                    if (selectedTab != MainTab.REPORTS && selectedTab != MainTab.LOAD_QUOTE) {
                         val isEarningsTab = selectedTab == MainTab.EARNINGS
                         ExtendedFloatingActionButton(
                             onClick = {
                                 when (selectedTab) {
                                     MainTab.EARNINGS -> openNewEarning(EarningCategory.FREIGHT_LOAD, null)
+                                    MainTab.MAINTENANCE -> {
+                                        editingMaintenance = null
+                                        showMaintenanceSheet = true
+                                    }
                                     MainTab.BILLS -> {
                                         editingBill = null
                                         showBillSheet = true
@@ -615,6 +711,7 @@ fun MainShell(
                                 Text(
                                     text = when (selectedTab) {
                                         MainTab.EARNINGS -> stringResource(R.string.action_log_earning)
+                                        MainTab.MAINTENANCE -> stringResource(R.string.action_add_maintenance)
                                         MainTab.BILLS -> stringResource(R.string.action_add_bill)
                                         MainTab.FLEET -> stringResource(R.string.action_add_truck)
                                         MainTab.FUEL_CALC -> stringResource(R.string.action_log_fuel)
@@ -697,7 +794,13 @@ fun MainShell(
                                     onOpenFleet = { selectedTab = MainTab.FLEET },
                                     onOpenFuelCalculator = { selectedTab = MainTab.FUEL_CALC },
                                     onOpenReports = { selectedTab = MainTab.REPORTS },
+                                    onOpenLoadQuote = { selectedTab = MainTab.LOAD_QUOTE },
+                                    onOpenMaintenance = { selectedTab = MainTab.MAINTENANCE },
                                     onSelectPeriodMode = viewModel::selectPeriodMode,
+                                    isRoadView = isOverviewRoadView,
+                                    onToggleRoadView = { enabled ->
+                                        scope.launch { prefStore.setOverviewRoadView(enabled) }
+                                    },
                                     onOpenAddExpense = { openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId) },
                                     onOpenAddEarning = {
                                         openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId)
@@ -767,6 +870,49 @@ fun MainShell(
                                     },
                                 )
 
+                                MainTab.MAINTENANCE -> MaintenanceScreen(
+                                    data = data,
+                                    isSaving = isSaving,
+                                    onSelectTruckFilter = viewModel::selectTruckFilter,
+                                    onAddMaintenanceClick = {
+                                        editingMaintenance = null
+                                        showMaintenanceSheet = true
+                                    },
+                                    onEditMaintenanceClick = { item ->
+                                        editingMaintenance = item
+                                        showMaintenanceSheet = true
+                                    },
+                                    onInstallStarterPack = {
+                                        viewModel.installStarterMaintenancePack(
+                                            trucks = data.trucks,
+                                            truckLiveOdometers = data.truckLiveOdometers,
+                                            selectedTruckId = data.selectedTruckId,
+                                            existingItems = data.maintenanceItems,
+                                        )
+                                    },
+                                    onQuickAddPreset = { preset ->
+                                        viewModel.quickAddMaintenancePreset(
+                                            preset = preset,
+                                            trucks = data.trucks,
+                                            truckLiveOdometers = data.truckLiveOdometers,
+                                            selectedTruckId = data.selectedTruckId,
+                                        )
+                                    },
+                                    onCompleteMaintenance = { item, serviceDateMillis, serviceOdometer, costCents, vendor, notes, logToExpenses, onDone ->
+                                        viewModel.completeMaintenanceItem(
+                                            item = item,
+                                            serviceDateMillis = serviceDateMillis,
+                                            serviceOdometer = serviceOdometer,
+                                            costCents = costCents,
+                                            vendor = vendor,
+                                            notes = notes,
+                                            logToExpenses = logToExpenses,
+                                            trucks = data.trucks,
+                                            onSuccess = onDone,
+                                        )
+                                    },
+                                )
+
                                 MainTab.BILLS -> BillsScreen(
                                     data = data,
                                     onAddBillClick = {
@@ -815,6 +961,23 @@ fun MainShell(
                                     },
                                 )
 
+                                MainTab.LOAD_QUOTE -> LoadQuoteScreen(
+                                    data = data,
+                                    onSelectPeriodMode = viewModel::selectPeriodMode,
+                                    onPreviousPeriod = viewModel::selectPreviousMonth,
+                                    onNextPeriod = viewModel::selectNextMonth,
+                                    onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectTruckFilter = viewModel::selectTruckFilter,
+                                    onAcceptAndLogLoad = { draft ->
+                                        editingEarning = null
+                                        presetEarningCategory = draft.category
+                                        presetEarningTruckId = data.selectedTruckId
+                                        aiViewModel.applyEarningDraft(draft)
+                                        showEarningSheet = true
+                                    },
+                                    onShowMessage = viewModel::showMessage,
+                                )
+
                                 MainTab.REPORTS -> ReportsScreen(
                                     data = data,
                                     onSelectPeriodMode = viewModel::selectPeriodMode,
@@ -827,6 +990,37 @@ fun MainShell(
                                         openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId)
                                     },
                                     onShowMessage = viewModel::showMessage,
+                                )
+                            }
+
+                            // Global Instant Search Overlay
+                            if (showGlobalSearch) {
+                                GlobalSearchDialog(
+                                    data = data,
+                                    onDismiss = { showGlobalSearch = false },
+                                    onSelectExpense = { expense ->
+                                        editingExpense = expense
+                                        showExpenseSheet = true
+                                    },
+                                    onSelectEarning = { earning ->
+                                        editingEarning = earning
+                                        showEarningSheet = true
+                                    },
+                                    onSelectMaintenance = { item ->
+                                        editingMaintenance = item
+                                        showMaintenanceSheet = true
+                                    },
+                                    onSelectBill = { bill ->
+                                        editingBill = bill
+                                        showBillSheet = true
+                                    },
+                                    onSelectTruck = { truck ->
+                                        editingTruck = truck
+                                        showTruckSheet = true
+                                    },
+                                    onJumpToTab = { tab ->
+                                        selectedTab = tab
+                                    },
                                 )
                             }
 
@@ -983,6 +1177,27 @@ fun MainShell(
                                     onDelete = { billId ->
                                         viewModel.deleteRecurringBill(billId) {
                                             showBillSheet = false
+                                        }
+                                    },
+                                )
+                            }
+
+                            if (showMaintenanceSheet) {
+                                MaintenanceFormSheet(
+                                    existingItem = editingMaintenance,
+                                    initialTruckId = data.selectedTruckId,
+                                    trucks = data.trucks,
+                                    truckLiveOdometers = data.truckLiveOdometers,
+                                    isSaving = isSaving,
+                                    onDismiss = { showMaintenanceSheet = false },
+                                    onSave = { item, isEdit ->
+                                        viewModel.saveMaintenanceItem(item, isEdit) {
+                                            showMaintenanceSheet = false
+                                        }
+                                    },
+                                    onDelete = { itemId ->
+                                        viewModel.deleteMaintenanceItem(itemId) {
+                                            showMaintenanceSheet = false
                                         }
                                     },
                                 )

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +69,11 @@ import com.example.data.formatMonthLabel
 import com.example.data.formatMonthShort
 import com.example.data.formatNumber
 import com.example.data.formatPeriodLabel
+import com.example.data.formatSignedCurrency
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.DieselEmerald
+import com.example.ui.theme.DieselEmeraldDark
+import com.example.ui.theme.HighwayAmber
 import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.CategoryBreakdownItem
 import com.example.viewmodel.MonthlyTrendPoint
@@ -455,16 +463,129 @@ fun MonthlyTrendChart(
     activeMonthKey: String,
     modifier: Modifier = Modifier,
 ) {
-    val maxCents = (points.maxOfOrNull { it.totalCents } ?: 0L).coerceAtLeast(1L)
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val mutedBarColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    var inspectedMonthKey by androidx.compose.runtime.remember(activeMonthKey, points) {
+        androidx.compose.runtime.mutableStateOf(
+            points.firstOrNull { it.monthKey == activeMonthKey }?.monthKey
+                ?: points.lastOrNull()?.monthKey
+                ?: activeMonthKey
+        )
+    }
+
+    val inspectedPoint = points.firstOrNull { it.monthKey == inspectedMonthKey } ?: points.lastOrNull()
+    val maxCents = (points.maxOfOrNull { maxOf(it.totalCents, it.earningsCents) } ?: 0L).coerceAtLeast(1L)
+    val revenueColor = DieselEmerald
+    val expenseColor = HighwayAmber
+    val mutedRevenueColor = DieselEmerald.copy(alpha = 0.42f)
+    val mutedExpenseColor = HighwayAmber.copy(alpha = 0.42f)
+    val selectedSlotBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
     val gridLineColor = MaterialTheme.colorScheme.outlineVariant
 
     Column(modifier = modifier.fillMaxWidth()) {
+        // Legend + Interactive Selected Month Callout
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(revenueColor),
+                    )
+                    Text(
+                        text = "Revenue",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(expenseColor),
+                    )
+                    Text(
+                        text = "Expenses",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Text(
+                text = "Tap a month",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (inspectedPoint != null) {
+            val netProfit = inspectedPoint.earningsCents - inspectedPoint.totalCents
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("trend_chart_selected_summary"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            text = formatMonthLabel(inspectedPoint.monthKey),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Rev ${formatCompactCurrency(inspectedPoint.earningsCents)} · Exp ${formatCompactCurrency(inspectedPoint.totalCents)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "Net Profit",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = formatSignedCurrency(netProfit),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = if (netProfit >= 0L) DieselEmeraldDark else CrimsonAlert,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp),
+                .height(144.dp),
         ) {
             val topPad = 10.dp.toPx()
             val bottomPad = 6.dp.toPx()
@@ -483,36 +604,81 @@ fun MonthlyTrendChart(
 
             if (points.isEmpty()) return@Canvas
             val slotWidth = size.width / points.size
-            val barWidth = (slotWidth * 0.48f).coerceIn(14.dp.toPx(), 36.dp.toPx())
+            val pairGap = 3.dp.toPx()
+            val barWidth = ((slotWidth * 0.64f - pairGap) / 2f).coerceIn(8.dp.toPx(), 20.dp.toPx())
+            val pairWidth = barWidth * 2f + pairGap
 
             points.forEachIndexed { idx, pt ->
-                val ratio = (pt.totalCents.toFloat() / maxCents.toFloat()).coerceIn(0f, 1f)
-                val barHeight = if (pt.totalCents > 0L) {
-                    (chartHeight * ratio).coerceAtLeast(6.dp.toPx())
-                } else {
-                    4.dp.toPx()
+                val isSelected = pt.monthKey == inspectedMonthKey
+                val slotLeft = idx * slotWidth
+                if (isSelected) {
+                    drawRoundRect(
+                        color = selectedSlotBg,
+                        topLeft = Offset(slotLeft + 3.dp.toPx(), 2.dp.toPx()),
+                        size = Size((slotWidth - 6.dp.toPx()).coerceAtLeast(1f), size.height - 4.dp.toPx()),
+                        cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                    )
                 }
-                val left = idx * slotWidth + (slotWidth - barWidth) / 2f
-                val top = topPad + (chartHeight - barHeight)
-                val isSelected = pt.monthKey == activeMonthKey
+
+                val pairStart = slotLeft + (slotWidth - pairWidth) / 2f
+
+                // Revenue bar (left)
+                val revRatio = (pt.earningsCents.toFloat() / maxCents.toFloat()).coerceIn(0f, 1f)
+                val revHeight = if (pt.earningsCents > 0L) {
+                    (chartHeight * revRatio).coerceAtLeast(6.dp.toPx())
+                } else {
+                    3.dp.toPx()
+                }
                 drawRoundRect(
-                    color = if (isSelected) primaryColor else mutedBarColor,
-                    topLeft = Offset(left, top),
-                    size = Size(barWidth, barHeight),
-                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    color = if (isSelected) revenueColor else mutedRevenueColor,
+                    topLeft = Offset(pairStart, topPad + (chartHeight - revHeight)),
+                    size = Size(barWidth, revHeight),
+                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                )
+
+                // Expense bar (right)
+                val expRatio = (pt.totalCents.toFloat() / maxCents.toFloat()).coerceIn(0f, 1f)
+                val expHeight = if (pt.totalCents > 0L) {
+                    (chartHeight * expRatio).coerceAtLeast(6.dp.toPx())
+                } else {
+                    3.dp.toPx()
+                }
+                drawRoundRect(
+                    color = if (isSelected) expenseColor else mutedExpenseColor,
+                    topLeft = Offset(pairStart + barWidth + pairGap, topPad + (chartHeight - expHeight)),
+                    size = Size(barWidth, expHeight),
+                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
                 )
             }
         }
+
         Spacer(Modifier.height(6.dp))
+
+        // Tappable Month Labels Row (48.dp min height touch target for each month)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceAround,
         ) {
             points.forEach { pt ->
-                val isSelected = pt.monthKey == activeMonthKey
+                val isSelected = pt.monthKey == inspectedMonthKey
+                val net = pt.earningsCents - pt.totalCents
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                Color.Transparent
+                            }
+                        )
+                        .clickable { inspectedMonthKey = pt.monthKey }
+                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                        .testTag("trend_month_${pt.monthKey}"),
                 ) {
                     Text(
                         text = formatMonthShort(pt.monthKey),
@@ -523,11 +689,19 @@ fun MonthlyTrendChart(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        maxLines = 1,
                     )
                     Text(
-                        text = if (pt.totalCents > 0L) formatCompactCurrency(pt.totalCents) else "—",
+                        text = when {
+                            pt.earningsCents > 0L || pt.totalCents > 0L -> formatCompactCurrency(net)
+                            else -> "—"
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            pt.earningsCents == 0L && pt.totalCents == 0L -> MaterialTheme.colorScheme.onSurfaceVariant
+                            net >= 0L -> DieselEmeraldDark
+                            else -> CrimsonAlert
+                        },
                         maxLines = 1,
                     )
                 }

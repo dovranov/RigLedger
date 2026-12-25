@@ -91,6 +91,20 @@ service cloud.firestore {
         status in ['PAID', 'PENDING', 'FACTORED'];
     }
 
+    function isValidMaintenanceKind(kind) {
+      return kind is string &&
+        kind.size() >= 1 &&
+        kind.size() <= 24 &&
+        kind in ['PM_SERVICE', 'TIRES_BRAKES', 'DOT_COMPLIANCE', 'PERMIT_RENEWAL'];
+    }
+
+    function isValidMaintenanceTrackingMode(mode) {
+      return mode is string &&
+        mode.size() >= 1 &&
+        mode.size() <= 16 &&
+        mode in ['MILEAGE', 'DATE', 'BOTH'];
+    }
+
     function truckExistsOrGeneral(userId, truckId) {
       return truckId == 'FLEET_GENERAL' ||
         exists(/databases/$(database)/documents/users/$(userId)/trucks/$(truckId));
@@ -221,6 +235,38 @@ service cloud.firestore {
         (!('driverSharePercent' in data) || data.driverSharePercent == null || (data.driverSharePercent is number && data.driverSharePercent >= 0 && data.driverSharePercent <= 100)) &&
         isValidSettlementStatus(data.status) &&
         (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Validation Blueprint: MaintenanceItem
+    function isValidMaintenanceItem(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        isValidId(data.truckId) &&
+        data.truckName is string &&
+        data.truckName.size() >= 1 &&
+        data.truckName.size() <= 80 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 80 &&
+        isValidMaintenanceKind(data.kind) &&
+        isValidMaintenanceTrackingMode(data.trackingMode) &&
+        isValidCategory(data.expenseCategory) &&
+        (!('intervalMiles' in data) || data.intervalMiles == null || (data.intervalMiles is int && data.intervalMiles >= 100 && data.intervalMiles <= 500000)) &&
+        (!('lastServiceOdometer' in data) || data.lastServiceOdometer == null || (data.lastServiceOdometer is int && data.lastServiceOdometer >= 0 && data.lastServiceOdometer <= 5000000)) &&
+        (!('nextDueOdometer' in data) || data.nextDueOdometer == null || (data.nextDueOdometer is int && data.nextDueOdometer >= 0 && data.nextDueOdometer <= 5500000)) &&
+        (!('intervalMonths' in data) || data.intervalMonths == null || (data.intervalMonths is int && data.intervalMonths >= 1 && data.intervalMonths <= 120)) &&
+        (!('lastServiceDateMillis' in data) || data.lastServiceDateMillis == null || (data.lastServiceDateMillis is int && data.lastServiceDateMillis > 0 && data.lastServiceDateMillis <= 4102444800000)) &&
+        (!('nextDueDateMillis' in data) || data.nextDueDateMillis == null || (data.nextDueDateMillis is int && data.nextDueDateMillis > 0 && data.nextDueDateMillis <= 4102444800000)) &&
+        (!('estimatedCostCents' in data) || data.estimatedCostCents == null || (data.estimatedCostCents is int && data.estimatedCostCents >= 0 && data.estimatedCostCents <= 100000000)) &&
+        (!('vendor' in data) || data.vendor == null || (data.vendor is string && data.vendor.size() <= 80)) &&
+        (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 400)) &&
+        data.active is bool &&
         data.createdAt is timestamp &&
         data.createdAt <= request.time &&
         data.updatedAt is timestamp &&
@@ -510,6 +556,94 @@ service cloud.firestore {
             ]) ||
             // Action: Quick settlement status update (e.g., mark pending load as paid)
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) &&
+          (
+            incoming().truckId == existing().truckId ||
+            truckExistsOrGeneral(userId, incoming().truckId)
+          );
+      }
+
+      // Preventive Maintenance & DOT Compliance Items
+      match /maintenance_items/{itemId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(itemId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(itemId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'truckId',
+            'truckName',
+            'title',
+            'kind',
+            'trackingMode',
+            'expenseCategory',
+            'active',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'truckId',
+            'truckName',
+            'title',
+            'kind',
+            'trackingMode',
+            'expenseCategory',
+            'intervalMiles',
+            'lastServiceOdometer',
+            'nextDueOdometer',
+            'intervalMonths',
+            'lastServiceDateMillis',
+            'nextDueDateMillis',
+            'estimatedCostCents',
+            'vendor',
+            'notes',
+            'active',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidMaintenanceItem(incoming(), userId) &&
+          truckExistsOrGeneral(userId, incoming().truckId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(itemId) &&
+          isValidMaintenanceItem(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Edit full maintenance/compliance item
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'truckId',
+              'truckName',
+              'title',
+              'kind',
+              'trackingMode',
+              'expenseCategory',
+              'intervalMiles',
+              'lastServiceOdometer',
+              'nextDueOdometer',
+              'intervalMonths',
+              'lastServiceDateMillis',
+              'nextDueDateMillis',
+              'estimatedCostCents',
+              'vendor',
+              'notes',
+              'active',
+              'updatedAt'
+            ]) ||
+            // Action: Log service completed (updates last/next odometer & dates)
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastServiceOdometer',
+              'nextDueOdometer',
+              'lastServiceDateMillis',
+              'nextDueDateMillis',
+              'vendor',
+              'notes',
+              'updatedAt'
+            ]) ||
+            // Action: Pause or resume schedule
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
           ) &&
           (
             incoming().truckId == existing().truckId ||

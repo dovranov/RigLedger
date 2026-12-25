@@ -9,18 +9,27 @@ import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.ExpenseSortOrder
 import com.example.data.FLEET_GENERAL_TRUCK_ID
+import com.example.data.FLEET_GENERAL_TRUCK_NAME
 import com.example.data.FleetRepository
 import com.example.data.LedgerPeriodMode
+import com.example.data.MaintenanceItem
+import com.example.data.MaintenancePreset
+import com.example.data.MaintenanceUrgency
 import com.example.data.RecurringBill
 import com.example.data.SettlementStatus
+import com.example.data.TRUCKING_MAINTENANCE_PRESETS
 import com.example.data.Truck
+import com.example.data.buildMaintenanceItemFromPreset
 import com.example.data.currentMonthKey
+import com.example.data.formatDateShort
+import com.example.data.formatNumber
 import com.example.data.formatPeriodLabel
 import com.example.data.formatPeriodSubtitle
 import com.example.data.matchesLedgerPeriod
 import com.example.data.monthKeyFromMillis
 import com.example.data.shiftMonthKey
 import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -125,6 +134,31 @@ data class TaxReportSummary(
     val iftaEstimatedMpg: Double? = null,
 )
 
+data class CostPerMileProfile(
+    val monthlyFixedCents: Long = 320_000L,
+    val estimatedMonthlyMiles: Long = 9_500L,
+    val fixedCostPerMile: Double = 0.34,
+    val fuelMpg: Double = 6.5,
+    val fuelPricePerGallon: Double = 3.85,
+    val fuelCostPerMile: Double = 0.59,
+    val maintenanceVariableCpm: Double = 0.22,
+    val breakEvenCpm: Double = 1.15,
+    val defaultDriverSharePercent: Double = 100.0,
+    val liveAvgGrossRpm: Double? = null,
+    val liveAvgTakeHomeRpm: Double? = null,
+    val hasLiveFixedData: Boolean = false,
+    val hasLiveFuelData: Boolean = false,
+    val hasLiveMaintData: Boolean = false,
+    val hasLiveMilesData: Boolean = false,
+    val trackedPeriodMiles: Long = 0L,
+) {
+    val isLiveSynced: Boolean
+        get() = hasLiveFixedData || hasLiveFuelData || hasLiveMaintData || hasLiveMilesData
+
+    val marginSpreadPerMile: Double?
+        get() = liveAvgTakeHomeRpm?.let { it - breakEvenCpm }
+}
+
 data class TruckSpendSummary(
     val truck: Truck,
     val totalSpendCents: Long,
@@ -137,6 +171,17 @@ data class TruckSpendSummary(
     val expenseCount: Int,
     val totalEarningsCents: Long = 0L,
     val netProfitCents: Long = 0L,
+)
+
+data class MaintenanceStatusItem(
+    val item: MaintenanceItem,
+    val liveOdometerMiles: Long,
+    val milesRemaining: Long?,
+    val daysRemaining: Long?,
+    val urgency: MaintenanceUrgency,
+    val progressFraction: Float,
+    val primaryDueText: String,
+    val secondaryDueText: String?,
 )
 
 data class FleetUiData(
@@ -213,6 +258,12 @@ data class FleetUiData(
     val unpaidBillsTotalCents: Long,
     val truckSummaries: List<TruckSpendSummary>,
     val taxReportSummary: TaxReportSummary = TaxReportSummary(),
+    val costPerMileProfile: CostPerMileProfile = CostPerMileProfile(),
+    val maintenanceItems: List<MaintenanceItem> = emptyList(),
+    val maintenanceStatuses: List<MaintenanceStatusItem> = emptyList(),
+    val overdueMaintenanceCount: Int = 0,
+    val dueSoonMaintenanceCount: Int = 0,
+    val truckLiveOdometers: Map<String, Long> = emptyMap(),
 ) {
     val selectedCategory: ExpenseCategory?
         get() = selectedCategories.singleOrNull()
@@ -275,8 +326,9 @@ class FleetViewModel(
         repository.observeExpenses(currentUserId),
         repository.observeRecurringBills(currentUserId),
         repository.observeEarnings(currentUserId),
-    ) { trucks, expenses, bills, earnings ->
-        RawFleetData(trucks, expenses, bills, earnings)
+        repository.observeMaintenanceItems(currentUserId),
+    ) { trucks, expenses, bills, earnings, maintenanceItems ->
+        RawFleetData(trucks, expenses, bills, earnings, maintenanceItems)
     }
 
     val uiState: StateFlow<UiState<FleetUiData>> = combine(
@@ -788,6 +840,208 @@ class FleetViewModel(
             iftaEstimatedMpg = activeFleetBlendedMpg,
         )
 
+        // Live Break-Even Cost-Per-Mile (CPM) baseline for Load Profitability Evaluator
+        val periodMonthsDivisor = when (periodMode) {
+            LedgerPeriodMode.MONTH -> 1.0
+            LedgerPeriodMode.QUARTER -> 3.0
+            LedgerPeriodMode.YTD -> {
+                val monthPart = anchorMonth.substringAfter("-", "1").toIntOrNull()?.coerceIn(1, 12) ?: 1
+                monthPart.toDouble()
+            }
+            LedgerPeriodMode.ALL_TIME -> {
+                val distinctMonths = (expenses.map { monthKeyFromMillis(it.expenseDateMillis) } +
+                    earnings.map { monthKeyFromMillis(it.earningDateMillis) }).distinct().size
+                distinctMonths.coerceAtLeast(1).toDouble()
+            }
+        }
+        val normalizedFixedSpendMonthly = if (fixedSpend > 0L) {
+            (fixedSpend.toDouble() / periodMonthsDivisor).roundToLong()
+        } else {
+            0L
+        }
+        val liveFixedMonthlyCents = maxOf(
+            monthlyCommitment,
+            activeFleetFixedMonthly,
+            normalizedFixedSpendMonthly,
+        )
+        val hasLiveFixed = liveFixedMonthlyCents > 0L
+        val resolvedMonthlyFixedCents = if (hasLiveFixed) liveFixedMonthlyCents else 320_000L
+
+        val trackedCpmMiles = maxOf(activeFleetTrackedMiles, periodLoadedMiles)
+        val hasLiveMiles = trackedCpmMiles >= 500L
+        val resolvedMonthlyMiles = if (hasLiveMiles) {
+            (trackedCpmMiles.toDouble() / periodMonthsDivisor).roundToLong().coerceIn(2_000L, 25_000L)
+        } else {
+            9_500L
+        }
+        val fixedCpm = (resolvedMonthlyFixedCents / 100.0) / resolvedMonthlyMiles.toDouble()
+
+        val hasLiveFuel = activeFleetBlendedMpg != null || activeFleetAvgPpg != null || activeFleetFuelCpm != null
+        val resolvedMpg = activeFleetBlendedMpg?.takeIf { it in 2.5..15.0 } ?: 6.5
+        val resolvedPpg = activeFleetAvgPpg?.takeIf { it in 1.5..10.0 } ?: 3.85
+        val resolvedFuelCpm = activeFleetFuelCpm?.takeIf { it in 0.15..3.0 } ?: (resolvedPpg / resolvedMpg)
+
+        val nonFuelVarSpendCents = periodExpenses
+            .filter { !it.recurring && !it.categoryEnum.fixedByDefault && it.categoryEnum != ExpenseCategory.FUEL }
+            .sumOf { it.amountCents }
+        val hasLiveMaint = hasLiveMiles && nonFuelVarSpendCents > 0L
+        val resolvedMaintCpm = if (hasLiveMaint) {
+            ((nonFuelVarSpendCents / 100.0) / trackedCpmMiles.toDouble()).coerceIn(0.05, 1.50)
+        } else {
+            0.22
+        }
+
+        val resolvedBreakEvenCpm = fixedCpm + resolvedFuelCpm + resolvedMaintCpm
+        val resolvedDefaultDriverPct = periodAvgDriverPct?.coerceIn(10.0, 100.0) ?: 100.0
+
+        val costPerMileProfile = CostPerMileProfile(
+            monthlyFixedCents = resolvedMonthlyFixedCents,
+            estimatedMonthlyMiles = resolvedMonthlyMiles,
+            fixedCostPerMile = fixedCpm,
+            fuelMpg = resolvedMpg,
+            fuelPricePerGallon = resolvedPpg,
+            fuelCostPerMile = resolvedFuelCpm,
+            maintenanceVariableCpm = resolvedMaintCpm,
+            breakEvenCpm = resolvedBreakEvenCpm,
+            defaultDriverSharePercent = resolvedDefaultDriverPct,
+            liveAvgGrossRpm = avgRatePerMile,
+            liveAvgTakeHomeRpm = avgDriverRatePerMile,
+            hasLiveFixedData = hasLiveFixed,
+            hasLiveFuelData = hasLiveFuel,
+            hasLiveMaintData = hasLiveMaint,
+            hasLiveMilesData = hasLiveMiles,
+            trackedPeriodMiles = trackedCpmMiles,
+        )
+
+        // Live truck odometers (highest of truck profile odometer or logged expense odometers)
+        val expenseMaxOdoByTruck = expenses
+            .filter { it.odometerMiles != null && it.odometerMiles > 0L }
+            .groupBy { it.truckId }
+            .mapValues { (_, list) -> list.maxOf { it.odometerMiles ?: 0L } }
+
+        val truckLiveOdometers = trucks.associate { truck ->
+            val maxExpOdo = expenseMaxOdoByTruck[truck.id] ?: 0L
+            truck.id to maxOf(truck.odometerMiles, maxExpOdo)
+        }
+        val activeNonArchivedTrucks = trucks.filter { !it.archived }
+        val soloFallbackOdo = if (activeNonArchivedTrucks.size == 1) {
+            truckLiveOdometers[activeNonArchivedTrucks.first().id] ?: 0L
+        } else {
+            0L
+        }
+
+        val nowMillis = System.currentTimeMillis()
+        val relevantMaintenanceItems = raw.maintenanceItems.filter { item ->
+            expFilter.truckId == null ||
+                item.truckId == expFilter.truckId ||
+                item.truckId == FLEET_GENERAL_TRUCK_ID
+        }
+        val maintenanceStatuses = relevantMaintenanceItems.map { item ->
+            val liveOdo = truckLiveOdometers[item.truckId] ?: soloFallbackOdo
+            val milesRemaining = if (item.tracksMileage && item.nextDueOdometer != null) {
+                item.nextDueOdometer - liveOdo
+            } else {
+                null
+            }
+            val daysRemaining = if (item.tracksDate && item.nextDueDateMillis != null) {
+                val diff = item.nextDueDateMillis - nowMillis
+                if (diff >= 0L) {
+                    (diff + 86_399_999L) / 86_400_000L
+                } else {
+                    -((-diff + 86_399_999L) / 86_400_000L)
+                }
+            } else {
+                null
+            }
+            val urgency = when {
+                !item.active -> MaintenanceUrgency.PAUSED
+                (milesRemaining != null && milesRemaining <= 0L) ||
+                    (daysRemaining != null && daysRemaining <= 0L) -> MaintenanceUrgency.OVERDUE
+                (milesRemaining != null && milesRemaining <= 2_500L) ||
+                    (daysRemaining != null && daysRemaining <= 30L) -> MaintenanceUrgency.DUE_SOON
+                else -> MaintenanceUrgency.OK
+            }
+
+            val mileageProgress = if (
+                item.tracksMileage &&
+                milesRemaining != null &&
+                item.intervalMiles != null &&
+                item.intervalMiles > 0L
+            ) {
+                ((item.intervalMiles - milesRemaining).toFloat() / item.intervalMiles.toFloat()).coerceIn(0f, 1f)
+            } else {
+                null
+            }
+            val dateProgress = if (
+                item.tracksDate &&
+                daysRemaining != null &&
+                item.intervalMonths != null &&
+                item.intervalMonths > 0L
+            ) {
+                val totalDays = (item.intervalMonths * 30.44).coerceAtLeast(1.0)
+                ((totalDays - daysRemaining.toDouble()) / totalDays).toFloat().coerceIn(0f, 1f)
+            } else {
+                null
+            }
+            val progressFraction = listOfNotNull(mileageProgress, dateProgress).maxOrNull() ?: 0f
+
+            val milesText = if (milesRemaining != null && item.nextDueOdometer != null) {
+                when {
+                    milesRemaining < 0L -> "Overdue by ${formatNumber(abs(milesRemaining))} mi"
+                    milesRemaining == 0L -> "Due now · ${formatNumber(item.nextDueOdometer)} mi"
+                    else -> "${formatNumber(milesRemaining)} mi left · Due ${formatNumber(item.nextDueOdometer)} mi"
+                }
+            } else {
+                null
+            }
+            val dateText = if (daysRemaining != null && item.nextDueDateMillis != null) {
+                val formattedDate = formatDateShort(item.nextDueDateMillis)
+                when {
+                    daysRemaining < 0L -> "Overdue by ${abs(daysRemaining)}d · $formattedDate"
+                    daysRemaining == 0L -> "Due today · $formattedDate"
+                    else -> "In ${daysRemaining}d · $formattedDate"
+                }
+            } else {
+                null
+            }
+
+            val dateIsMoreUrgent = (daysRemaining != null && daysRemaining <= 0L) &&
+                (milesRemaining == null || milesRemaining > 0L)
+            val primaryDueText = when {
+                !item.active -> "Paused · Tap to edit"
+                dateIsMoreUrgent && dateText != null -> dateText
+                milesText != null -> milesText
+                dateText != null -> dateText
+                else -> "Schedule not set"
+            }
+            val secondaryDueText = when {
+                !item.active -> null
+                dateIsMoreUrgent -> milesText
+                milesText != null -> dateText
+                else -> null
+            }
+
+            MaintenanceStatusItem(
+                item = item,
+                liveOdometerMiles = liveOdo,
+                milesRemaining = milesRemaining,
+                daysRemaining = daysRemaining,
+                urgency = urgency,
+                progressFraction = progressFraction,
+                primaryDueText = primaryDueText,
+                secondaryDueText = secondaryDueText,
+            )
+        }.sortedWith(
+            compareBy<MaintenanceStatusItem>(
+                { it.urgency.sortPriority },
+                { it.milesRemaining ?: Long.MAX_VALUE },
+                { it.daysRemaining ?: Long.MAX_VALUE },
+                { it.item.title.lowercase() },
+            )
+        )
+        val overdueMaintenanceCount = maintenanceStatuses.count { it.urgency == MaintenanceUrgency.OVERDUE }
+        val dueSoonMaintenanceCount = maintenanceStatuses.count { it.urgency == MaintenanceUrgency.DUE_SOON }
+
         return FleetUiData(
             trucks = trucks,
             expenses = expenses,
@@ -862,6 +1116,12 @@ class FleetViewModel(
             unpaidBillsTotalCents = unpaidTotal,
             truckSummaries = truckSummaries,
             taxReportSummary = taxReportSummary,
+            costPerMileProfile = costPerMileProfile,
+            maintenanceItems = raw.maintenanceItems,
+            maintenanceStatuses = maintenanceStatuses,
+            overdueMaintenanceCount = overdueMaintenanceCount,
+            dueSoonMaintenanceCount = dueSoonMaintenanceCount,
+            truckLiveOdometers = truckLiveOdometers,
         )
     }
 
@@ -1194,11 +1454,181 @@ class FleetViewModel(
         }
     }
 
+    fun saveMaintenanceItem(item: MaintenanceItem, isEdit: Boolean, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = if (isEdit) {
+                repository.updateMaintenanceItem(currentUserId, item)
+            } else {
+                repository.addMaintenanceItem(currentUserId, item).map { Unit }
+            }
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = if (isEdit) "PM / DOT item updated" else "PM / DOT schedule added"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to save PM / DOT item"
+                },
+            )
+        }
+    }
+
+    fun deleteMaintenanceItem(itemId: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteMaintenanceItem(currentUserId, itemId)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = "PM / DOT schedule removed"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to delete PM / DOT item"
+                },
+            )
+        }
+    }
+
+    fun installStarterMaintenancePack(
+        trucks: List<Truck>,
+        truckLiveOdometers: Map<String, Long>,
+        selectedTruckId: String?,
+        existingItems: List<MaintenanceItem>,
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val targetTruck = resolveDefaultMaintenanceTruck(trucks, selectedTruckId)
+            val truckId = targetTruck?.id ?: FLEET_GENERAL_TRUCK_ID
+            val truckName = targetTruck?.name ?: FLEET_GENERAL_TRUCK_NAME
+            val liveOdo = targetTruck?.let { truckLiveOdometers[it.id] ?: it.odometerMiles } ?: 0L
+            val existingTitles = existingItems
+                .filter { it.truckId == truckId }
+                .map { it.title.trim().lowercase() }
+                .toSet()
+
+            val starterItems = TRUCKING_MAINTENANCE_PRESETS
+                .filter { it.starterPack && it.title.trim().lowercase() !in existingTitles }
+                .map { preset ->
+                    buildMaintenanceItemFromPreset(
+                        preset = preset,
+                        truckId = truckId,
+                        truckName = truckName,
+                        liveOdometerMiles = liveOdo,
+                    )
+                }
+
+            if (starterItems.isEmpty()) {
+                _isSaving.value = false
+                _snackbarMessage.value = "All starter PM & DOT items are already set up"
+                return@launch
+            }
+
+            val result = repository.addMaintenanceItemsBatch(currentUserId, starterItems)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { count ->
+                    _snackbarMessage.value = "Added $count PM & DOT schedules for $truckName"
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to install starter pack"
+                },
+            )
+        }
+    }
+
+    fun quickAddMaintenancePreset(
+        preset: MaintenancePreset,
+        trucks: List<Truck>,
+        truckLiveOdometers: Map<String, Long>,
+        selectedTruckId: String?,
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val targetTruck = resolveDefaultMaintenanceTruck(trucks, selectedTruckId)
+            val truckId = targetTruck?.id ?: FLEET_GENERAL_TRUCK_ID
+            val truckName = targetTruck?.name ?: FLEET_GENERAL_TRUCK_NAME
+            val liveOdo = targetTruck?.let { truckLiveOdometers[it.id] ?: it.odometerMiles } ?: 0L
+            val item = buildMaintenanceItemFromPreset(
+                preset = preset,
+                truckId = truckId,
+                truckName = truckName,
+                liveOdometerMiles = liveOdo,
+            )
+            val result = repository.addMaintenanceItem(currentUserId, item)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = "Added \"${preset.shortTitle}\" for $truckName"
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to add preset"
+                },
+            )
+        }
+    }
+
+    fun completeMaintenanceItem(
+        item: MaintenanceItem,
+        serviceDateMillis: Long,
+        serviceOdometer: Long?,
+        costCents: Long,
+        vendor: String?,
+        notes: String?,
+        logToExpenses: Boolean,
+        trucks: List<Truck>,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val matchedTruck = trucks.firstOrNull { it.id == item.truckId }
+            val truckExists = item.truckId != FLEET_GENERAL_TRUCK_ID && matchedTruck != null
+            val currentTruckOdo = matchedTruck?.odometerMiles ?: 0L
+            val result = repository.completeMaintenanceItem(
+                userId = currentUserId,
+                item = item,
+                serviceDateMillis = serviceDateMillis,
+                serviceOdometer = serviceOdometer,
+                costCents = costCents,
+                vendor = vendor,
+                notes = notes,
+                logToExpenses = logToExpenses,
+                truckExists = truckExists,
+                currentTruckOdometer = currentTruckOdo,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = if (logToExpenses && costCents > 0L) {
+                        "Completed ${item.title} & logged expense"
+                    } else {
+                        "Completed ${item.title} & scheduled next due"
+                    }
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to complete service"
+                },
+            )
+        }
+    }
+
+    private fun resolveDefaultMaintenanceTruck(trucks: List<Truck>, selectedTruckId: String?): Truck? {
+        if (selectedTruckId != null) {
+            trucks.firstOrNull { it.id == selectedTruckId }?.let { return it }
+        }
+        val active = trucks.filter { !it.archived }
+        return if (active.size == 1) active.first() else active.firstOrNull()
+    }
+
     private data class RawFleetData(
         val trucks: List<Truck>,
         val expenses: List<Expense>,
         val bills: List<RecurringBill>,
         val earnings: List<Earning>,
+        val maintenanceItems: List<MaintenanceItem>,
     )
 
     private data class ExpenseFilterState(

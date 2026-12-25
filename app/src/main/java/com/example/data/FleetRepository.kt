@@ -57,6 +57,9 @@ class FleetRepository(
     private fun earningsRef(uid: String) =
         db.collection("users").document(uid).collection("earnings")
 
+    private fun maintenanceRef(uid: String) =
+        db.collection("users").document(uid).collection("maintenance_items")
+
     // --- REALTIME OBSERVATION FLOWS ---
 
     fun observeTrucks(userId: String): Flow<List<Truck>> = flow {
@@ -129,6 +132,25 @@ class FleetRepository(
                         Earning::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, uid, path)
+                    throw error
+                }
+        )
+    }.flowOn(Dispatchers.Default)
+
+    fun observeMaintenanceItems(userId: String): Flow<List<MaintenanceItem>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/maintenance_items"
+        emitAll(
+            maintenanceRef(uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        MaintenanceItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(compareBy<MaintenanceItem> { !it.active }.thenBy { it.title.lowercase() })
                 }
                 .catch { error ->
                     logStreamErrorIfActive(error, uid, path)
@@ -773,6 +795,273 @@ class FleetRepository(
             "driverSharePercent" to earning.clampedDriverPercent,
             "status" to SettlementStatus.fromRaw(earning.status).name,
             "notes" to earning.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        val result = mutableMapOf<String, Any>()
+        raw.forEach { (k, v) ->
+            result[k] = v ?: FieldValue.delete()
+        }
+        return result
+    }
+
+    // --- PREVENTIVE MAINTENANCE & DOT COMPLIANCE MUTATIONS ---
+
+    suspend fun addMaintenanceItem(userId: String, item: MaintenanceItem): Result<String> {
+        var path = "users/$userId/maintenance_items"
+        return try {
+            val uid = requireUserId(userId)
+            validateMaintenanceItem(item)
+            val docRef = maintenanceRef(uid).document()
+            path = docRef.path
+            docRef.set(buildMaintenanceCreateMap(uid, item)).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addMaintenanceItemsBatch(userId: String, items: List<MaintenanceItem>): Result<Int> {
+        val path = "users/$userId/maintenance_items"
+        return try {
+            val uid = requireUserId(userId)
+            if (items.isEmpty()) return Result.success(0)
+            val batch = db.batch()
+            items.forEach { item ->
+                validateMaintenanceItem(item)
+                val docRef = maintenanceRef(uid).document()
+                batch.set(docRef, buildMaintenanceCreateMap(uid, item))
+            }
+            batch.commit().await()
+            Result.success(items.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMaintenanceItem(userId: String, item: MaintenanceItem): Result<Unit> {
+        var path = "users/$userId/maintenance_items/${item.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(item.id.isNotBlank()) { "Maintenance item ID is required." }
+            validateMaintenanceItem(item)
+            val docRef = maintenanceRef(uid).document(item.id)
+            path = docRef.path
+            docRef.update(buildMaintenanceUpdateMap(item)).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMaintenanceItem(userId: String, itemId: String): Result<Unit> {
+        var path = "users/$userId/maintenance_items/$itemId"
+        return try {
+            val uid = requireUserId(userId)
+            require(itemId.isNotBlank()) { "Maintenance item ID is required." }
+            val docRef = maintenanceRef(uid).document(itemId)
+            path = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Marks a PM or DOT compliance item completed, advances its next due odometer/date,
+     * optionally records a linked Expense in the ledger, and advances the truck's odometer if higher.
+     */
+    suspend fun completeMaintenanceItem(
+        userId: String,
+        item: MaintenanceItem,
+        serviceDateMillis: Long,
+        serviceOdometer: Long?,
+        costCents: Long,
+        vendor: String?,
+        notes: String?,
+        logToExpenses: Boolean,
+        truckExists: Boolean,
+        currentTruckOdometer: Long,
+    ): Result<Unit> {
+        var path = "users/$userId/maintenance_items/${item.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(item.id.isNotBlank()) { "Maintenance item ID is required." }
+            require(serviceDateMillis in 1L..4_102_444_800_000L) { "Invalid service date." }
+            if (serviceOdometer != null) {
+                require(serviceOdometer in 0L..5_000_000L) { "Odometer must be between 0 and 5,000,000." }
+            }
+
+            val nextOdo = if (item.tracksMileage && serviceOdometer != null && item.intervalMiles != null) {
+                (serviceOdometer + item.intervalMiles).coerceAtMost(5_500_000L)
+            } else {
+                item.nextDueOdometer
+            }
+            val nextDate = if (item.tracksDate && item.intervalMonths != null) {
+                addMonthsToMillis(serviceDateMillis, item.intervalMonths)
+            } else {
+                item.nextDueDateMillis
+            }
+
+            val cleanVendor = vendor?.trim()?.takeIf { it.isNotEmpty() }?.take(80)
+                ?: item.vendor?.trim()?.takeIf { it.isNotEmpty() }?.take(80)
+            val cleanNotes = notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400)
+                ?: item.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400)
+
+            val itemDocRef = maintenanceRef(uid).document(item.id)
+            path = itemDocRef.path
+
+            val itemUpdates = mutableMapOf<String, Any>(
+                "lastServiceDateMillis" to serviceDateMillis,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (serviceOdometer != null) {
+                itemUpdates["lastServiceOdometer"] = serviceOdometer
+            }
+            if (nextOdo != null) {
+                itemUpdates["nextDueOdometer"] = nextOdo
+            }
+            if (nextDate != null) {
+                itemUpdates["nextDueDateMillis"] = nextDate
+            }
+            if (cleanVendor != null) {
+                itemUpdates["vendor"] = cleanVendor
+            }
+            if (cleanNotes != null) {
+                itemUpdates["notes"] = cleanNotes
+            }
+
+            val batch = db.batch()
+            batch.update(itemDocRef, itemUpdates)
+
+            val safeTruckId = if (truckExists) item.truckId else FLEET_GENERAL_TRUCK_ID
+            val safeTruckName = if (truckExists) item.truckName else FLEET_GENERAL_TRUCK_NAME
+
+            if (logToExpenses && costCents > 0L) {
+                val expenseDocRef = expensesRef(uid).document()
+                val expense = Expense(
+                    userId = uid,
+                    truckId = safeTruckId,
+                    truckName = safeTruckName,
+                    category = item.expenseCategoryEnum.name,
+                    title = item.title,
+                    amountCents = costCents.coerceAtMost(1_000_000_000L),
+                    expenseDateMillis = serviceDateMillis,
+                    vendor = cleanVendor,
+                    notes = cleanNotes ?: "Logged from PM & DOT tracker",
+                    paymentMethod = PaymentMethod.CREDIT_CARD.name,
+                    recurring = false,
+                    taxDeductible = true,
+                    odometerMiles = serviceOdometer,
+                )
+                batch.set(expenseDocRef, buildExpenseCreateMap(uid, expense))
+            }
+
+            if (truckExists && safeTruckId != FLEET_GENERAL_TRUCK_ID &&
+                serviceOdometer != null && serviceOdometer > currentTruckOdometer
+            ) {
+                batch.update(
+                    trucksRef(uid).document(safeTruckId),
+                    mapOf(
+                        "odometerMiles" to serviceOdometer,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun validateMaintenanceItem(item: MaintenanceItem) {
+        val cleanTitle = item.title.trim()
+        require(cleanTitle.length in 1..80) { "Title must be 1 to 80 characters." }
+        require(item.truckId.isNotBlank()) { "Truck selection is required." }
+        if (item.intervalMiles != null) {
+            require(item.intervalMiles in 100L..500_000L) { "Mileage interval must be 100 to 500,000 miles." }
+        }
+        if (item.lastServiceOdometer != null) {
+            require(item.lastServiceOdometer in 0L..5_000_000L) { "Last odometer out of range." }
+        }
+        if (item.nextDueOdometer != null) {
+            require(item.nextDueOdometer in 0L..5_500_000L) { "Next due odometer out of range." }
+        }
+        if (item.intervalMonths != null) {
+            require(item.intervalMonths in 1L..120L) { "Interval months must be 1 to 120." }
+        }
+        if (item.lastServiceDateMillis != null) {
+            require(item.lastServiceDateMillis in 1L..4_102_444_800_000L) { "Invalid last service date." }
+        }
+        if (item.nextDueDateMillis != null) {
+            require(item.nextDueDateMillis in 1L..4_102_444_800_000L) { "Invalid next due date." }
+        }
+        if (item.estimatedCostCents != null) {
+            require(item.estimatedCostCents in 0L..100_000_000L) { "Estimated cost out of range." }
+        }
+    }
+
+    private fun buildMaintenanceCreateMap(uid: String, item: MaintenanceItem): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "userId" to uid,
+            "truckId" to item.truckId.trim().ifBlank { FLEET_GENERAL_TRUCK_ID },
+            "truckName" to item.truckName.trim().ifBlank { FLEET_GENERAL_TRUCK_NAME }.take(80),
+            "title" to item.title.trim().take(80),
+            "kind" to MaintenanceKind.fromRaw(item.kind).name,
+            "trackingMode" to MaintenanceTrackingMode.fromRaw(item.trackingMode).name,
+            "expenseCategory" to ExpenseCategory.fromRaw(item.expenseCategory).name,
+            "intervalMiles" to item.intervalMiles?.takeIf { it in 100L..500_000L },
+            "lastServiceOdometer" to item.lastServiceOdometer?.takeIf { it in 0L..5_000_000L },
+            "nextDueOdometer" to item.nextDueOdometer?.takeIf { it in 0L..5_500_000L },
+            "intervalMonths" to item.intervalMonths?.takeIf { it in 1L..120L },
+            "lastServiceDateMillis" to item.lastServiceDateMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            "nextDueDateMillis" to item.nextDueDateMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            "estimatedCostCents" to item.estimatedCostCents?.takeIf { it in 0L..100_000_000L },
+            "vendor" to item.vendor?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            "notes" to item.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400),
+            "active" to item.active,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    private fun buildMaintenanceUpdateMap(item: MaintenanceItem): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "truckId" to item.truckId.trim().ifBlank { FLEET_GENERAL_TRUCK_ID },
+            "truckName" to item.truckName.trim().ifBlank { FLEET_GENERAL_TRUCK_NAME }.take(80),
+            "title" to item.title.trim().take(80),
+            "kind" to MaintenanceKind.fromRaw(item.kind).name,
+            "trackingMode" to MaintenanceTrackingMode.fromRaw(item.trackingMode).name,
+            "expenseCategory" to ExpenseCategory.fromRaw(item.expenseCategory).name,
+            "intervalMiles" to item.intervalMiles?.takeIf { it in 100L..500_000L },
+            "lastServiceOdometer" to item.lastServiceOdometer?.takeIf { it in 0L..5_000_000L },
+            "nextDueOdometer" to item.nextDueOdometer?.takeIf { it in 0L..5_500_000L },
+            "intervalMonths" to item.intervalMonths?.takeIf { it in 1L..120L },
+            "lastServiceDateMillis" to item.lastServiceDateMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            "nextDueDateMillis" to item.nextDueDateMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            "estimatedCostCents" to item.estimatedCostCents?.takeIf { it in 0L..100_000_000L },
+            "vendor" to item.vendor?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            "notes" to item.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400),
+            "active" to item.active,
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         val result = mutableMapOf<String, Any>()

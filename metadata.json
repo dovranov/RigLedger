@@ -1,6 +1,6 @@
 {
   "name": "RigLedger",
-  "description": "Track truck expenses including monthly payments, fuel costs, repairs, insurance, tolls, and fleet maintenance.",
+  "description": "Owner-operator trucking ledger for expenses, load profit, break-even CPM, MPG, IFTA fuel tracking, and tax prep.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

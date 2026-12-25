@@ -623,3 +623,182 @@ test("Owner can create, list, mark paid, update, and delete earnings; invalid pa
   );
 });
 
+// --- PREVENTIVE MAINTENANCE & DOT COMPLIANCE ---
+
+test("Unauthenticated and cross-user access to maintenance_items is strictly denied", async () => {
+  const created = pastDate(10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection(`users/${ALICE_UID}/maintenance_items`)
+      .doc("pm_oil_1")
+      .set({
+        userId: ALICE_UID,
+        truckId: "FLEET_GENERAL",
+        truckName: "All Fleet",
+        title: "Engine Oil & Filter PM",
+        kind: "PM_SERVICE",
+        trackingMode: "MILEAGE",
+        expenseCategory: "MAINTENANCE",
+        intervalMiles: 15000,
+        lastServiceOdometer: 300000,
+        nextDueOdometer: 315000,
+        active: true,
+        createdAt: created,
+        updatedAt: created,
+      });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/maintenance_items`).get());
+  await assertFails(
+    unauthDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_oil_1").get()
+  );
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/maintenance_items`).get());
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_oil_1").get()
+  );
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_oil_1").update({
+      active: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_oil_1").delete()
+  );
+});
+
+test("Owner can create, list, log completed, update, and delete maintenance_items; invalid payloads fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(10000);
+
+  // Create truck first
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/trucks`).doc("truck_301").set({
+      userId: ALICE_UID,
+      name: "Unit #301 Peterbilt",
+      odometerMiles: 410000,
+      monthlyPaymentCents: 260000,
+      monthlyInsuranceCents: 110000,
+      archived: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid mileage-based PM item linked to truck_301
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_oil_301").set({
+      userId: ALICE_UID,
+      truckId: "truck_301",
+      truckName: "Unit #301 Peterbilt",
+      title: "Engine Oil & Filter PM",
+      kind: "PM_SERVICE",
+      trackingMode: "MILEAGE",
+      expenseCategory: "MAINTENANCE",
+      intervalMiles: 15000,
+      lastServiceOdometer: 400000,
+      nextDueOdometer: 415000,
+      estimatedCostCents: 45000,
+      vendor: "Speedco Truck Lube",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid date-based DOT compliance item
+  const nowMs = Date.now();
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("dot_annual_301").set({
+      userId: ALICE_UID,
+      truckId: "truck_301",
+      truckName: "Unit #301 Peterbilt",
+      title: "Annual DOT Inspection",
+      kind: "DOT_COMPLIANCE",
+      trackingMode: "DATE",
+      expenseCategory: "MAINTENANCE",
+      intervalMonths: 12,
+      lastServiceDateMillis: nowMs - 86400000 * 300,
+      nextDueDateMillis: nowMs + 86400000 * 65,
+      estimatedCostCents: 12500,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Action: log service completed (partial update)
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_oil_301").update({
+      lastServiceOdometer: 415200,
+      nextDueOdometer: 430200,
+      lastServiceDateMillis: nowMs,
+      vendor: "TA Truck Service",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Reject orphan truckId
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_orphan").set({
+      userId: ALICE_UID,
+      truckId: "nonexistent_rig",
+      truckName: "Ghost Rig",
+      title: "Brake Inspection",
+      kind: "TIRES_BRAKES",
+      trackingMode: "MILEAGE",
+      expenseCategory: "TIRES",
+      intervalMiles: 25000,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject invalid kind
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_bad_kind").set({
+      userId: ALICE_UID,
+      truckId: "FLEET_GENERAL",
+      truckName: "All Fleet",
+      title: "Invalid Kind",
+      kind: "MAGIC_CHECK",
+      trackingMode: "DATE",
+      expenseCategory: "MAINTENANCE",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject out-of-range intervalMiles (< 100)
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_oil_301").update({
+      intervalMiles: 50,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject immutable createdAt modification
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_oil_301").update({
+      createdAt: pastDate(200),
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // List query matching Kotlin repository observeMaintenanceItems()
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).get()
+  );
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).doc("pm_oil_301").delete()
+  );
+});
+
+

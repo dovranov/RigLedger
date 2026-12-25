@@ -82,4 +82,28 @@
     <string name="reports_export_csv">Export CSV</string>
     <string name="reports_export_ifta_csv">IFTA CSV</string>
     <string name="reports_copy_summary">Copy Text Summary</string>
+
+    <string name="nav_load_quote">Load Quote &amp; CPM</string>
+    <string name="load_quote_title">Load Profitability &amp; CPM</string>
+    <string name="load_quote_accept_log">Accept &amp; Log Load</string>
+    <string name="load_quote_copy_counter">Copy Counter</string>
+    <string name="load_quote_reset_live">Reset to Live</string>
+    <string name="quick_action_quote">Quote Load</string>
+    <string name="quick_action_fuel">Log Fuel</string>
+    <string name="quick_action_load">Log Load</string>
+    <string name="quick_action_reports">Tax &amp; IFTA</string>
+
+    <string name="nav_short_overview">Overview</string>
+    <string name="nav_short_expenses">Expenses</string>
+    <string name="nav_short_earnings">Earnings</string>
+    <string name="nav_short_quote">Quote</string>
+    <string name="cd_global_search">Search expenses, loads, bills, and fleet</string>
+    <string name="global_search_placeholder">Search loads, vendors, trucks, bills…</string>
+    <string name="overview_mode_road">Road View</string>
+    <string name="overview_mode_full">Full Analytics</string>
+
+    <string name="nav_maintenance">PM &amp; DOT</string>
+    <string name="action_add_maintenance">Add PM / DOT</string>
+    <string name="action_log_done">Log Done</string>
+    <string name="maintenance_install_pack">Install Solo Owner-Op Pack (6)</string>
 </resources>

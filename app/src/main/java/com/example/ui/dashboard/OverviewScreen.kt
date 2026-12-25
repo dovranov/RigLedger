@@ -99,7 +99,11 @@ fun OverviewScreen(
     onOpenFleet: () -> Unit,
     onOpenFuelCalculator: () -> Unit = {},
     onOpenReports: () -> Unit = {},
+    onOpenLoadQuote: () -> Unit = {},
+    onOpenMaintenance: () -> Unit = {},
     onSelectPeriodMode: (LedgerPeriodMode) -> Unit = {},
+    isRoadView: Boolean = false,
+    onToggleRoadView: (Boolean) -> Unit = {},
     onOpenAddExpense: () -> Unit,
     onOpenAddEarning: () -> Unit,
     onOpenAddTruck: () -> Unit,
@@ -129,6 +133,14 @@ fun OverviewScreen(
                 )
             }
 
+            // Road View vs Full Analytics mode switch
+            item(key = "overview_mode_toggle") {
+                OverviewModeToggleBar(
+                    isRoadView = isRoadView,
+                    onToggleRoadView = onToggleRoadView,
+                )
+            }
+
             // Fleet truck filter chips
             if (data.trucks.isNotEmpty()) {
                 item(key = "truck_filter") {
@@ -150,27 +162,71 @@ fun OverviewScreen(
                 )
             }
 
-            // Fuel Consumption Metrics Card (gallons, $/gal, MPG, $/mi, IFTA state breakdown)
-            item(key = "fuel_consumption_metrics") {
-                FuelConsumptionDashboardCard(
-                    data = data,
+            // One-Tap Quick Action Bar (cab-friendly shortcuts)
+            item(key = "overview_quick_actions") {
+                OverviewQuickActionBar(
+                    onQuoteLoadClick = onOpenLoadQuote,
                     onLogFuelClick = { onQuickAddCategory(ExpenseCategory.FUEL) },
-                    onOpenFuelCalculator = onOpenFuelCalculator,
+                    onLogLoadClick = onOpenAddEarning,
+                    onOpenReportsClick = onOpenReports,
                 )
             }
 
-            // Active Truck Statistics Card (active units, combined odometer, fixed notes, per-truck spend)
-            item(key = "active_truck_statistics") {
-                ActiveFleetStatsDashboardCard(
+            // Proactive Needs Attention strip (surfaces only active issues/deadlines)
+            item(key = "overview_needs_attention") {
+                NeedsAttentionStrip(
                     data = data,
-                    onSelectTruckFilter = onSelectTruckFilter,
-                    onOpenFleet = onOpenFleet,
-                    onAddTruck = onOpenAddTruck,
+                    onOpenBills = onOpenBills,
+                    onOpenEarnings = onOpenEarnings,
+                    onOpenExpenses = onOpenAllExpenses,
+                    onOpenReports = onOpenReports,
+                    onOpenMaintenance = onOpenMaintenance,
+                    onOpenAddTruck = onOpenAddTruck,
                 )
             }
 
-            // Gemini RigLedger AI Hub Card (Chat + Search + Maps + Docs + Smart Search)
-            item(key = "ai_advisor_banner") {
+            // Live Break-Even CPM & Load Profitability Summary Card
+            item(key = "overview_cpm_summary") {
+                BreakEvenCpmDashboardCard(
+                    profile = data.costPerMileProfile,
+                    onOpenLoadQuote = onOpenLoadQuote,
+                )
+            }
+
+            if (!isRoadView) {
+                // Visual Health Gauges (Profit Margin, Receipt Audit, Bills Paid)
+                item(key = "overview_health_gauges") {
+                    FleetHealthGaugesCard(
+                        data = data,
+                        onOpenEarnings = onOpenEarnings,
+                        onOpenReports = onOpenReports,
+                        onOpenBills = onOpenBills,
+                    )
+                }
+
+                // Fuel Consumption Metrics Card (gallons, $/gal, MPG, $/mi, IFTA state breakdown)
+                item(key = "fuel_consumption_metrics") {
+                    FuelConsumptionDashboardCard(
+                        data = data,
+                        onLogFuelClick = { onQuickAddCategory(ExpenseCategory.FUEL) },
+                        onOpenFuelCalculator = onOpenFuelCalculator,
+                    )
+                }
+
+                // Active Truck Statistics Card (active units, combined odometer, fixed notes, per-truck spend)
+                item(key = "active_truck_statistics") {
+                    ActiveFleetStatsDashboardCard(
+                        data = data,
+                        onSelectTruckFilter = onSelectTruckFilter,
+                        onOpenFleet = onOpenFleet,
+                        onAddTruck = onOpenAddTruck,
+                    )
+                }
+            }
+
+            // Gemini RigLedger AI Hub Card (Full Analytics mode)
+            if (!isRoadView) {
+                item(key = "ai_advisor_banner") {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -275,6 +331,7 @@ fun OverviewScreen(
                     }
                 }
             }
+            }
 
             // Upcoming Monthly Bills due alert card (if any unpaid bills exist)
             if (data.unpaidBillsThisMonth.isNotEmpty()) {
@@ -300,33 +357,35 @@ fun OverviewScreen(
                     )
                 }
             } else {
-                // Category Spend Breakdown
-                item(key = "category_breakdown") {
-                    CategoryBreakdownCard(data = data)
-                }
-
-                // 6-Month Spend Trend
-                item(key = "monthly_trend") {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant,
-                                RoundedCornerShape(20.dp),
-                            ),
-                    ) {
-                        Column(modifier = Modifier.padding(18.dp)) {
-                            SectionHeader(title = "6-Month Spend Trend")
-                            Spacer(Modifier.height(12.dp))
-                            MonthlyTrendChart(
-                                points = data.sixMonthTrend,
-                                activeMonthKey = data.activeMonthKey,
-                            )
+                if (!isRoadView) {
+                    // Interactive 6-Month Revenue vs. Expense Trend Chart
+                    item(key = "monthly_trend") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant,
+                                    RoundedCornerShape(20.dp),
+                                ),
+                        ) {
+                            Column(modifier = Modifier.padding(18.dp)) {
+                                SectionHeader(title = "6-Month Revenue vs. Expenses")
+                                Spacer(Modifier.height(12.dp))
+                                MonthlyTrendChart(
+                                    points = data.sixMonthTrend,
+                                    activeMonthKey = data.activeMonthKey,
+                                )
+                            }
                         }
+                    }
+
+                    // Category Spend Breakdown
+                    item(key = "category_breakdown") {
+                        CategoryBreakdownCard(data = data)
                     }
                 }
 
@@ -339,7 +398,7 @@ fun OverviewScreen(
                     )
                 }
 
-                val recent = data.filteredExpenses.take(4)
+                val recent = data.filteredExpenses.take(if (isRoadView) 3 else 4)
                 if (recent.isEmpty()) {
                     item(key = "no_period_expenses") {
                         Surface(
@@ -373,6 +432,53 @@ fun OverviewScreen(
                             onCaptureReceiptClick = { onCaptureReceiptClick(expense) },
                             onViewReceiptClick = { onViewReceiptClick(expense) },
                         )
+                    }
+                }
+            }
+
+            if (isRoadView) {
+                item(key = "road_view_expand_footer") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(16.dp),
+                            )
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onToggleRoadView(false) }
+                            .testTag("overview_expand_full_analytics"),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Show Full Analytics & Charts",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "Health gauges, 6-month Revenue vs. Expenses, Fuel & AI Hub",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = "Switch to Full Analytics",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }

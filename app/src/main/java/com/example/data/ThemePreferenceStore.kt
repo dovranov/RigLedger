@@ -41,6 +41,18 @@ class ThemePreferenceStore(context: Context) {
             }
         }
 
+    val overviewRoadViewFlow: Flow<Boolean> = appContext.themePreferencesDataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs ->
+            prefs[KEY_OVERVIEW_ROAD_VIEW] ?: false
+        }
+
     suspend fun setDarkTheme(enabled: Boolean) {
         val targetMode = if (enabled) ThemeMode.DARK else ThemeMode.LIGHT
         appContext.themePreferencesDataStore.edit { prefs ->
@@ -48,7 +60,14 @@ class ThemePreferenceStore(context: Context) {
         }
     }
 
+    suspend fun setOverviewRoadView(enabled: Boolean) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            prefs[KEY_OVERVIEW_ROAD_VIEW] = enabled
+        }
+    }
+
     private companion object {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        val KEY_OVERVIEW_ROAD_VIEW = androidx.datastore.preferences.core.booleanPreferencesKey("overview_road_view")
     }
 }

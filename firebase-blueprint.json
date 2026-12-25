@@ -392,6 +392,128 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MaintenanceItem": {
+      "title": "MaintenanceItem",
+      "description": "A preventive maintenance interval or DOT compliance deadline tracked by mileage, date, or both.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "truckId": {
+          "type": "string",
+          "description": "Associated truck document ID or FLEET_GENERAL."
+        },
+        "truckName": {
+          "type": "string",
+          "description": "Denormalized truck name for display."
+        },
+        "title": {
+          "type": "string",
+          "description": "Service or compliance item title (1-80 chars)."
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "PM_SERVICE",
+            "TIRES_BRAKES",
+            "DOT_COMPLIANCE",
+            "PERMIT_RENEWAL"
+          ],
+          "description": "Type of preventive maintenance or compliance item."
+        },
+        "trackingMode": {
+          "type": "string",
+          "enum": [
+            "MILEAGE",
+            "DATE",
+            "BOTH"
+          ],
+          "description": "Whether due status is tracked by odometer mileage, calendar date, or both."
+        },
+        "expenseCategory": {
+          "type": "string",
+          "enum": [
+            "FUEL",
+            "MONTHLY_PAYMENT",
+            "REPAIRS",
+            "MAINTENANCE",
+            "TIRES",
+            "INSURANCE",
+            "TOLLS_SCALES",
+            "PERMITS_TAXES",
+            "PARKING_LUMPER",
+            "DISPATCH_SOFTWARE",
+            "DRIVER_LODGING",
+            "OTHER"
+          ],
+          "description": "Default ExpenseCategory used when logging completion to the expense ledger."
+        },
+        "intervalMiles": {
+          "type": "integer",
+          "description": "Optional recurring mileage interval (100-500000)."
+        },
+        "lastServiceOdometer": {
+          "type": "integer",
+          "description": "Optional odometer reading when last serviced."
+        },
+        "nextDueOdometer": {
+          "type": "integer",
+          "description": "Optional target odometer reading when next service is due."
+        },
+        "intervalMonths": {
+          "type": "integer",
+          "description": "Optional recurring calendar interval in months (1-120)."
+        },
+        "lastServiceDateMillis": {
+          "type": "integer",
+          "description": "Optional UTC epoch milliseconds of last completion."
+        },
+        "nextDueDateMillis": {
+          "type": "integer",
+          "description": "Optional UTC epoch milliseconds when next due or expiring."
+        },
+        "estimatedCostCents": {
+          "type": "integer",
+          "description": "Optional typical service or renewal cost in US cents."
+        },
+        "vendor": {
+          "type": "string",
+          "description": "Optional preferred shop, dealer, or agency name."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional filter part numbers, policy numbers, or service notes."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this maintenance or compliance schedule is active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "truckId",
+        "truckName",
+        "title",
+        "kind",
+        "trackingMode",
+        "expenseCategory",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -418,6 +540,12 @@
         "$ref": "#/entities/Earning"
       },
       "description": "User-scoped truck earnings, freight settlements, and load payouts."
+    },
+    "/users/{userId}/maintenance_items/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/MaintenanceItem"
+      },
+      "description": "User-scoped preventive maintenance schedules and DOT compliance renewal deadlines."
     }
   }
 }
