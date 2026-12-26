@@ -24,13 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -81,6 +84,7 @@ fun ExpensesLedgerScreen(
     onCaptureReceiptClick: (Expense) -> Unit,
     onViewReceiptClick: (Expense) -> Unit,
     onAddExpenseClick: () -> Unit,
+    onLoadMoreExpenses: () -> Unit = {},
 ) {
     val filteredCount = data.filteredExpenses.size
     val filteredTotal = data.filteredExpensesTotalCents
@@ -308,6 +312,37 @@ fun ExpensesLedgerScreen(
                         onCaptureReceiptClick = { onCaptureReceiptClick(expense) },
                         onViewReceiptClick = { onViewReceiptClick(expense) },
                     )
+                }
+            }
+
+            if (data.hasMoreExpenses) {
+                item(key = "expenses_load_more") {
+                    OutlinedButton(
+                        onClick = onLoadMoreExpenses,
+                        enabled = !data.isLoadingMoreExpenses,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .testTag("expenses_load_more_button"),
+                    ) {
+                        if (data.isLoadingMoreExpenses) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Loading older expenses…")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Load Older Expenses")
+                        }
+                    }
                 }
             }
         }

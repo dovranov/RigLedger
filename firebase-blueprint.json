@@ -167,9 +167,13 @@
           "type": "string",
           "description": "Optional two-letter state/province code for IFTA tracking."
         },
+        "hasReceipt": {
+          "type": "boolean",
+          "description": "Lightweight flag indicating whether a receipt photo is stored in expense_receipts/{expenseId}."
+        },
         "receiptPhotoBase64": {
           "type": "string",
-          "description": "Optional compressed Base64-encoded JPEG receipt photo attached to this expense (max 450000 chars)."
+          "description": "Legacy inline Base64-encoded JPEG receipt photo (migrated on edit to expense_receipts/{expenseId}; max 450000 chars)."
         },
         "createdAt": {
           "type": "string",
@@ -514,6 +518,247 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "FinancialGoal": {
+      "title": "FinancialGoal",
+      "description": "Owner-operator weekly/monthly profit targets, automated reserve allocation rules (tax %, maintenance $/mi, emergency %), and tracked savings bucket balances.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "presetKey": {
+          "type": "string",
+          "enum": [
+            "solo_balanced",
+            "new_truck_shield",
+            "high_mile_growth",
+            "paid_off_max",
+            "custom"
+          ],
+          "description": "Selected allocation preset or custom."
+        },
+        "weeklyProfitGoalCents": {
+          "type": "integer",
+          "description": "Target weekly net profit in US cents."
+        },
+        "monthlyProfitGoalCents": {
+          "type": "integer",
+          "description": "Target monthly net profit in US cents."
+        },
+        "taxReservePercent": {
+          "type": "number",
+          "description": "Percentage of net profit set aside for IRS quarterly estimated taxes (0-60)."
+        },
+        "maintenanceReserveCentsPerMile": {
+          "type": "integer",
+          "description": "Cents per loaded mile set aside for preventive maintenance, tires, and overhauls (0-200)."
+        },
+        "emergencyReservePercent": {
+          "type": "number",
+          "description": "Percentage of net profit set aside for downtime and emergency runway (0-50)."
+        },
+        "taxGoalCents": {
+          "type": "integer",
+          "description": "Target quarterly tax vault balance in US cents."
+        },
+        "maintenanceGoalCents": {
+          "type": "integer",
+          "description": "Target maintenance and overhaul reserve balance in US cents."
+        },
+        "emergencyGoalCents": {
+          "type": "integer",
+          "description": "Target emergency fund balance in US cents."
+        },
+        "taxSavedCents": {
+          "type": "integer",
+          "description": "Tracked balance currently saved in the IRS tax reserve bucket in US cents."
+        },
+        "maintenanceSavedCents": {
+          "type": "integer",
+          "description": "Tracked balance currently saved in the maintenance reserve bucket in US cents."
+        },
+        "emergencySavedCents": {
+          "type": "integer",
+          "description": "Tracked balance currently saved in the emergency reserve bucket in US cents."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "presetKey",
+        "weeklyProfitGoalCents",
+        "monthlyProfitGoalCents",
+        "taxReservePercent",
+        "maintenanceReserveCentsPerMile",
+        "emergencyReservePercent",
+        "taxGoalCents",
+        "maintenanceGoalCents",
+        "emergencyGoalCents",
+        "taxSavedCents",
+        "maintenanceSavedCents",
+        "emergencySavedCents",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseReceipt": {
+      "title": "ExpenseReceipt",
+      "description": "Lazy-loaded compressed Base64 JPEG receipt photo stored separately from lightweight Expense list documents.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "expenseId": {
+          "type": "string",
+          "description": "Matching Expense document ID."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Compressed Base64-encoded JPEG receipt photo (1-450000 chars)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "expenseId",
+        "photoBase64",
+        "updatedAt"
+      ]
+    },
+    "ComplianceDoc": {
+      "title": "ComplianceDoc",
+      "description": "A DOT compliance or cab-card credential (CDL, Medical Card, Insurance COI, IRP Cab Card, IFTA Permit, Annual DOT Inspection) tracked with expiration dates and lazy-loaded photo attachment.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "truckId": {
+          "type": "string",
+          "description": "Associated truck document ID or FLEET_GENERAL."
+        },
+        "truckName": {
+          "type": "string",
+          "description": "Denormalized truck name for display."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "CDL_LICENSE",
+            "MEDICAL_CARD",
+            "INSURANCE_COI",
+            "CAB_CARD_IRP",
+            "IFTA_LICENSE",
+            "DOT_INSPECTION",
+            "MC_AUTHORITY",
+            "UCR_PERMIT",
+            "HAZMAT_TWIC",
+            "OTHER_DOC"
+          ],
+          "description": "Compliance document category."
+        },
+        "title": {
+          "type": "string",
+          "description": "Document display title (1-80 chars)."
+        },
+        "documentNumber": {
+          "type": "string",
+          "description": "Optional policy, license, permit, or inspection reference number (max 60 chars)."
+        },
+        "issuingAuthority": {
+          "type": "string",
+          "description": "Optional issuing agency, state DMV, insurer, or inspection shop (max 80 chars)."
+        },
+        "issueDateMillis": {
+          "type": "integer",
+          "description": "Optional issue or effective date in UTC epoch milliseconds."
+        },
+        "expirationDateMillis": {
+          "type": "integer",
+          "description": "Optional expiration or renewal due date in UTC epoch milliseconds."
+        },
+        "roadsideRequired": {
+          "type": "boolean",
+          "description": "Whether this document is required in the cab for FMCSA roadside inspections."
+        },
+        "hasPhoto": {
+          "type": "boolean",
+          "description": "Lightweight flag indicating whether a scanned photo is stored in compliance_doc_photos/{docId}."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional agent phone, endorsements, or renewal notes (max 400 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "truckId",
+        "truckName",
+        "category",
+        "title",
+        "roadsideRequired",
+        "hasPhoto",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ComplianceDocPhoto": {
+      "title": "ComplianceDocPhoto",
+      "description": "Lazy-loaded compressed Base64 JPEG image of a DOT compliance or cab-card document stored separately from lightweight ComplianceDoc list documents.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "docId": {
+          "type": "string",
+          "description": "Matching ComplianceDoc document ID."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Compressed Base64-encoded JPEG document photo (1-450000 chars)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "docId",
+        "photoBase64",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -528,6 +773,12 @@
         "$ref": "#/entities/Expense"
       },
       "description": "User-scoped truck expense ledger entries."
+    },
+    "/users/{userId}/expense_receipts/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/ExpenseReceipt"
+      },
+      "description": "User-scoped lazy-loaded receipt images keyed by Expense ID (single-doc get only, never bulk-listed)."
     },
     "/users/{userId}/recurring_bills/{billId}": {
       "schema": {
@@ -546,6 +797,24 @@
         "$ref": "#/entities/MaintenanceItem"
       },
       "description": "User-scoped preventive maintenance schedules and DOT compliance renewal deadlines."
+    },
+    "/users/{userId}/financial_goals/{goalId}": {
+      "schema": {
+        "$ref": "#/entities/FinancialGoal"
+      },
+      "description": "User-scoped singleton ('default') profit goals, tax/maintenance/emergency reserve rules, and saved bucket balances."
+    },
+    "/users/{userId}/compliance_docs/{docId}": {
+      "schema": {
+        "$ref": "#/entities/ComplianceDoc"
+      },
+      "description": "User-scoped DOT compliance and cab-card document metadata."
+    },
+    "/users/{userId}/compliance_doc_photos/{docId}": {
+      "schema": {
+        "$ref": "#/entities/ComplianceDocPhoto"
+      },
+      "description": "User-scoped lazy-loaded cab-card document photos keyed by ComplianceDoc ID (single-doc get only, never bulk-listed)."
     }
   }
 }

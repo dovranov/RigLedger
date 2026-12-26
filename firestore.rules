@@ -9,15 +9,21 @@ service cloud.firestore {
 
     // Global hardened helper primitives
     function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+      return request.auth != null && request.auth.uid != null;
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isBoundedList(maxLimit) {
+      return request.query.limit != null &&
+        request.query.limit >= 1 &&
+        request.query.limit <= maxLimit;
     }
 
     function incoming() {
@@ -26,6 +32,12 @@ service cloud.firestore {
 
     function existing() {
       return resource.data;
+    }
+
+    function hasMonotonicUpdateTime() {
+      return incoming().updatedAt is timestamp &&
+        incoming().updatedAt <= request.time &&
+        (!('updatedAt' in existing()) || incoming().updatedAt >= existing().updatedAt);
     }
 
     function isValidCategory(cat) {
@@ -105,6 +117,31 @@ service cloud.firestore {
         mode in ['MILEAGE', 'DATE', 'BOTH'];
     }
 
+    function isValidGoalPresetKey(key) {
+      return key is string &&
+        key.size() >= 1 &&
+        key.size() <= 32 &&
+        key in ['solo_balanced', 'new_truck_shield', 'high_mile_growth', 'paid_off_max', 'custom'];
+    }
+
+    function isValidComplianceDocCategory(cat) {
+      return cat is string &&
+        cat.size() >= 1 &&
+        cat.size() <= 24 &&
+        cat in [
+          'CDL_LICENSE',
+          'MEDICAL_CARD',
+          'INSURANCE_COI',
+          'CAB_CARD_IRP',
+          'IFTA_LICENSE',
+          'DOT_INSPECTION',
+          'MC_AUTHORITY',
+          'UCR_PERMIT',
+          'HAZMAT_TWIC',
+          'OTHER_DOC'
+        ];
+    }
+
     function truckExistsOrGeneral(userId, truckId) {
       return truckId == 'FLEET_GENERAL' ||
         exists(/databases/$(database)/documents/users/$(userId)/trucks/$(truckId));
@@ -170,9 +207,23 @@ service cloud.firestore {
         (!('gallons' in data) || data.gallons == null || (data.gallons is number && data.gallons >= 0 && data.gallons <= 10000)) &&
         (!('odometerMiles' in data) || data.odometerMiles == null || (data.odometerMiles is int && data.odometerMiles >= 0 && data.odometerMiles <= 5000000)) &&
         (!('stateCode' in data) || data.stateCode == null || (data.stateCode is string && data.stateCode.size() <= 10)) &&
+        (!('hasReceipt' in data) || data.hasReceipt is bool) &&
         (!('receiptPhotoBase64' in data) || data.receiptPhotoBase64 == null || (data.receiptPhotoBase64 is string && data.receiptPhotoBase64.size() <= 450000)) &&
         data.createdAt is timestamp &&
         data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Validation Blueprint: ExpenseReceipt (lazy-loaded blob subcollection)
+    function isValidExpenseReceipt(data, userId, expenseId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.expenseId is string &&
+        data.expenseId == expenseId &&
+        data.photoBase64 is string &&
+        data.photoBase64.size() >= 1 &&
+        data.photoBase64.size() <= 450000 &&
         data.updatedAt is timestamp &&
         data.updatedAt <= request.time;
     }
@@ -273,11 +324,99 @@ service cloud.firestore {
         data.updatedAt <= request.time;
     }
 
-    // User-scoped collections
+    // Validation Blueprint: FinancialGoal
+    function isValidFinancialGoal(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        isValidGoalPresetKey(data.presetKey) &&
+        data.weeklyProfitGoalCents is int &&
+        data.weeklyProfitGoalCents >= 10000 &&
+        data.weeklyProfitGoalCents <= 50000000 &&
+        data.monthlyProfitGoalCents is int &&
+        data.monthlyProfitGoalCents >= 10000 &&
+        data.monthlyProfitGoalCents <= 200000000 &&
+        data.taxReservePercent is number &&
+        data.taxReservePercent >= 0 &&
+        data.taxReservePercent <= 60 &&
+        data.maintenanceReserveCentsPerMile is int &&
+        data.maintenanceReserveCentsPerMile >= 0 &&
+        data.maintenanceReserveCentsPerMile <= 200 &&
+        data.emergencyReservePercent is number &&
+        data.emergencyReservePercent >= 0 &&
+        data.emergencyReservePercent <= 50 &&
+        data.taxGoalCents is int &&
+        data.taxGoalCents >= 0 &&
+        data.taxGoalCents <= 500000000 &&
+        data.maintenanceGoalCents is int &&
+        data.maintenanceGoalCents >= 0 &&
+        data.maintenanceGoalCents <= 500000000 &&
+        data.emergencyGoalCents is int &&
+        data.emergencyGoalCents >= 0 &&
+        data.emergencyGoalCents <= 500000000 &&
+        data.taxSavedCents is int &&
+        data.taxSavedCents >= 0 &&
+        data.taxSavedCents <= 500000000 &&
+        data.maintenanceSavedCents is int &&
+        data.maintenanceSavedCents >= 0 &&
+        data.maintenanceSavedCents <= 500000000 &&
+        data.emergencySavedCents is int &&
+        data.emergencySavedCents >= 0 &&
+        data.emergencySavedCents <= 500000000 &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Validation Blueprint: ComplianceDoc
+    function isValidComplianceDoc(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        isValidId(data.truckId) &&
+        data.truckName is string &&
+        data.truckName.size() >= 1 &&
+        data.truckName.size() <= 80 &&
+        isValidComplianceDocCategory(data.category) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 80 &&
+        (!('documentNumber' in data) || data.documentNumber == null || (data.documentNumber is string && data.documentNumber.size() <= 60)) &&
+        (!('issuingAuthority' in data) || data.issuingAuthority == null || (data.issuingAuthority is string && data.issuingAuthority.size() <= 80)) &&
+        (!('issueDateMillis' in data) || data.issueDateMillis == null || (data.issueDateMillis is int && data.issueDateMillis > 0 && data.issueDateMillis <= 4102444800000)) &&
+        (!('expirationDateMillis' in data) || data.expirationDateMillis == null || (data.expirationDateMillis is int && data.expirationDateMillis > 0 && data.expirationDateMillis <= 4102444800000)) &&
+        data.roadsideRequired is bool &&
+        data.hasPhoto is bool &&
+        (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Validation Blueprint: ComplianceDocPhoto (lazy-loaded blob subcollection)
+    function isValidComplianceDocPhoto(data, userId, docId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.docId is string &&
+        data.docId == docId &&
+        data.photoBase64 is string &&
+        data.photoBase64.size() >= 1 &&
+        data.photoBase64.size() <= 450000 &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // User-scoped collections (root user doc itself is explicitly locked down)
     match /users/{userId} {
+      allow read, write: if false;
+
       // Fleet Trucks
       match /trucks/{truckId} {
-        allow list: if isOwner(userId);
+        allow list: if isOwner(userId) && isBoundedList(500);
         allow get, delete: if isOwner(userId) && isValidId(truckId);
 
         allow create: if isOwner(userId) &&
@@ -316,6 +455,7 @@ service cloud.firestore {
           isValidTruck(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
           (
             // Action: Edit full truck profile
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -340,9 +480,9 @@ service cloud.firestore {
           );
       }
 
-      // Expense Ledger
+      // Expense Ledger (lightweight list docs; receipts stored in expense_receipts/{expenseId})
       match /expenses/{expenseId} {
-        allow list: if isOwner(userId);
+        allow list: if isOwner(userId) && isBoundedList(500);
         allow get, delete: if isOwner(userId) && isValidId(expenseId);
 
         allow create: if isOwner(userId) &&
@@ -377,6 +517,7 @@ service cloud.firestore {
             'gallons',
             'odometerMiles',
             'stateCode',
+            'hasReceipt',
             'receiptPhotoBase64',
             'createdAt',
             'updatedAt'
@@ -389,6 +530,7 @@ service cloud.firestore {
           isValidExpense(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
           (
             // Action: Edit expense entry
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -406,10 +548,13 @@ service cloud.firestore {
               'gallons',
               'odometerMiles',
               'stateCode',
+              'hasReceipt',
               'receiptPhotoBase64',
               'updatedAt'
             ]) ||
-            // Action: Attach, replace, or remove receipt photo
+            // Action: Attach, replace, or remove receipt flag / legacy inline receipt
+            incoming().diff(existing()).affectedKeys().hasOnly(['hasReceipt', 'receiptPhotoBase64', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['hasReceipt', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['receiptPhotoBase64', 'updatedAt']) ||
             // Action: Toggle tax deductible flag
             incoming().diff(existing()).affectedKeys().hasOnly(['taxDeductible', 'updatedAt'])
@@ -420,9 +565,40 @@ service cloud.firestore {
           );
       }
 
+      // Lazy-loaded Expense Receipt Photos (single-document get only; never bulk-listed)
+      match /expense_receipts/{expenseId} {
+        allow list: if false;
+        allow get, delete: if isOwner(userId) && isValidId(expenseId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(expenseId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'expenseId',
+            'photoBase64',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'expenseId',
+            'photoBase64',
+            'updatedAt'
+          ]) &&
+          isValidExpenseReceipt(incoming(), userId, expenseId) &&
+          existsAfter(/databases/$(database)/documents/users/$(userId)/expenses/$(expenseId));
+
+        allow update: if isOwner(userId) &&
+          isValidId(expenseId) &&
+          isValidExpenseReceipt(incoming(), userId, expenseId) &&
+          incoming().userId == existing().userId &&
+          incoming().expenseId == existing().expenseId &&
+          hasMonotonicUpdateTime() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['photoBase64', 'updatedAt']);
+      }
+
       // Recurring Monthly & Periodic Bills
       match /recurring_bills/{billId} {
-        allow list: if isOwner(userId);
+        allow list: if isOwner(userId) && isBoundedList(500);
         allow get, delete: if isOwner(userId) && isValidId(billId);
 
         allow create: if isOwner(userId) &&
@@ -463,6 +639,7 @@ service cloud.firestore {
           isValidRecurringBill(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
           (
             // Action: Edit recurring bill details
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -481,7 +658,10 @@ service cloud.firestore {
             // Action: Mark bill paid for a month
             incoming().diff(existing()).affectedKeys().hasOnly(['lastPaidMonthKey', 'updatedAt']) ||
             // Action: Pause or resume recurring bill
-            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+            // Action: Batch truck rename or delete reassignment
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckId', 'truckName', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckName', 'updatedAt'])
           ) &&
           (
             incoming().truckId == existing().truckId ||
@@ -491,7 +671,7 @@ service cloud.firestore {
 
       // Earnings & Freight Settlements
       match /earnings/{earningId} {
-        allow list: if isOwner(userId);
+        allow list: if isOwner(userId) && isBoundedList(500);
         allow get, delete: if isOwner(userId) && isValidId(earningId);
 
         allow create: if isOwner(userId) &&
@@ -535,6 +715,7 @@ service cloud.firestore {
           isValidEarning(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
           (
             // Action: Edit full earning entry
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -565,7 +746,7 @@ service cloud.firestore {
 
       // Preventive Maintenance & DOT Compliance Items
       match /maintenance_items/{itemId} {
-        allow list: if isOwner(userId);
+        allow list: if isOwner(userId) && isBoundedList(500);
         allow get, delete: if isOwner(userId) && isValidId(itemId);
 
         allow create: if isOwner(userId) &&
@@ -611,6 +792,7 @@ service cloud.firestore {
           isValidMaintenanceItem(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
           (
             // Action: Edit full maintenance/compliance item
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -643,12 +825,193 @@ service cloud.firestore {
               'updatedAt'
             ]) ||
             // Action: Pause or resume schedule
-            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+            // Action: Batch truck rename or delete reassignment
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckId', 'truckName', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckName', 'updatedAt'])
           ) &&
           (
             incoming().truckId == existing().truckId ||
             truckExistsOrGeneral(userId, incoming().truckId)
           );
+      }
+
+      // Profit Reserves, Tax Buckets & Weekly Goals (singleton 'default' doc only)
+      match /financial_goals/{goalId} {
+        allow list: if false;
+        allow get, delete: if isOwner(userId) && goalId == 'default';
+
+        allow create: if isOwner(userId) &&
+          goalId == 'default' &&
+          incoming().keys().hasAll([
+            'userId',
+            'presetKey',
+            'weeklyProfitGoalCents',
+            'monthlyProfitGoalCents',
+            'taxReservePercent',
+            'maintenanceReserveCentsPerMile',
+            'emergencyReservePercent',
+            'taxGoalCents',
+            'maintenanceGoalCents',
+            'emergencyGoalCents',
+            'taxSavedCents',
+            'maintenanceSavedCents',
+            'emergencySavedCents',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'presetKey',
+            'weeklyProfitGoalCents',
+            'monthlyProfitGoalCents',
+            'taxReservePercent',
+            'maintenanceReserveCentsPerMile',
+            'emergencyReservePercent',
+            'taxGoalCents',
+            'maintenanceGoalCents',
+            'emergencyGoalCents',
+            'taxSavedCents',
+            'maintenanceSavedCents',
+            'emergencySavedCents',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidFinancialGoal(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          goalId == 'default' &&
+          isValidFinancialGoal(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
+          (
+            // Action: Edit full reserve targets, preset, or balances
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'presetKey',
+              'weeklyProfitGoalCents',
+              'monthlyProfitGoalCents',
+              'taxReservePercent',
+              'maintenanceReserveCentsPerMile',
+              'emergencyReservePercent',
+              'taxGoalCents',
+              'maintenanceGoalCents',
+              'emergencyGoalCents',
+              'taxSavedCents',
+              'maintenanceSavedCents',
+              'emergencySavedCents',
+              'updatedAt'
+            ]) ||
+            // Action: Quick reserve bucket deposit/withdrawal update
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'taxSavedCents',
+              'maintenanceSavedCents',
+              'emergencySavedCents',
+              'updatedAt'
+            ])
+          );
+      }
+
+      // DOT Compliance & Cab-Card Document Vault (lightweight list docs; photos in compliance_doc_photos/{docId})
+      match /compliance_docs/{docId} {
+        allow list: if isOwner(userId) && isBoundedList(200);
+        allow get, delete: if isOwner(userId) && isValidId(docId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(docId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'truckId',
+            'truckName',
+            'category',
+            'title',
+            'roadsideRequired',
+            'hasPhoto',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'truckId',
+            'truckName',
+            'category',
+            'title',
+            'documentNumber',
+            'issuingAuthority',
+            'issueDateMillis',
+            'expirationDateMillis',
+            'roadsideRequired',
+            'hasPhoto',
+            'notes',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidComplianceDoc(incoming(), userId) &&
+          truckExistsOrGeneral(userId, incoming().truckId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(docId) &&
+          isValidComplianceDoc(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
+          (
+            // Action: Edit full compliance document metadata
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'truckId',
+              'truckName',
+              'category',
+              'title',
+              'documentNumber',
+              'issuingAuthority',
+              'issueDateMillis',
+              'expirationDateMillis',
+              'roadsideRequired',
+              'hasPhoto',
+              'notes',
+              'updatedAt'
+            ]) ||
+            // Action: Attach or remove scanned photo flag
+            incoming().diff(existing()).affectedKeys().hasOnly(['hasPhoto', 'updatedAt']) ||
+            // Action: Batch truck rename or delete reassignment
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckId', 'truckName', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckName', 'updatedAt'])
+          ) &&
+          (
+            incoming().truckId == existing().truckId ||
+            truckExistsOrGeneral(userId, incoming().truckId)
+          );
+      }
+
+      // Lazy-loaded DOT Compliance Document Photos (single-doc get only; never bulk-listed)
+      match /compliance_doc_photos/{docId} {
+        allow list: if false;
+        allow get, delete: if isOwner(userId) && isValidId(docId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(docId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'docId',
+            'photoBase64',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'docId',
+            'photoBase64',
+            'updatedAt'
+          ]) &&
+          isValidComplianceDocPhoto(incoming(), userId, docId) &&
+          existsAfter(/databases/$(database)/documents/users/$(userId)/compliance_docs/$(docId));
+
+        allow update: if isOwner(userId) &&
+          isValidId(docId) &&
+          isValidComplianceDocPhoto(incoming(), userId, docId) &&
+          incoming().userId == existing().userId &&
+          incoming().docId == existing().docId &&
+          hasMonotonicUpdateTime() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['photoBase64', 'updatedAt']);
       }
     }
   }

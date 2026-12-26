@@ -1,6 +1,9 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -49,8 +53,10 @@ import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -101,24 +107,38 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.material.icons.outlined.BusinessCenter
+import androidx.compose.material.icons.outlined.FolderShared
+import androidx.compose.material.icons.rounded.BusinessCenter
+import androidx.compose.material.icons.rounded.FolderShared
 import com.example.R
 import com.example.ai.AiChatRole
 import com.example.ai.AiHubTab
 import com.example.auth.signOutUser
+import com.example.data.CarrierInvoiceProfile
+import com.example.data.ComplianceDoc
+import com.example.data.CompliancePacketExporter
 import com.example.data.Earning
 import com.example.data.EarningCategory
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.FleetRepository
+import com.example.data.FreightInvoiceExporter
 import com.example.data.MaintenanceItem
 import com.example.data.RecurringBill
 import com.example.data.ThemePreferenceStore
 import com.example.data.Truck
+import com.example.data.TruckingCostProfile
 import com.example.data.formatCurrency
 import com.example.data.formatDateShort
 import com.example.ui.ai.FleetAiAdvisorSheet
 import com.example.ui.bills.BillsScreen
+import com.example.ui.brokers.BrokersLanesScreen
+import com.example.ui.calculator.CalculatorHubMode
+import com.example.ui.calculator.TruckingCalculatorsHubScreen
 import com.example.ui.components.ReceiptPhotoViewerDialog
+import com.example.ui.components.decodeReceiptUriToBitmap
+import com.example.ui.components.encodeReceiptBitmapToBase64
 import com.example.ui.components.rememberCameraReceiptCapture
 import com.example.ui.dashboard.OverviewScreen
 import com.example.ui.earnings.EarningsScreen
@@ -128,18 +148,24 @@ import com.example.ui.fuel.FuelCalculatorScreen
 import com.example.ui.maintenance.MaintenanceScreen
 import com.example.ui.quote.LoadQuoteScreen
 import com.example.ui.reports.ReportsScreen
+import com.example.ui.reserves.ReservesScreen
 import com.example.ui.search.GlobalSearchDialog
 import com.example.ui.sheets.BillFormSheet
+import com.example.ui.sheets.ComplianceDocFormSheet
 import com.example.ui.sheets.EarningFormSheet
 import com.example.ui.sheets.ExpenseFormSheet
 import com.example.ui.sheets.MaintenanceFormSheet
+import com.example.ui.sheets.ReserveGoalsSheet
 import com.example.ui.sheets.TruckFormSheet
+import com.example.ui.vault.CabCardVaultScreen
 import com.example.viewmodel.FleetAiViewModel
 import com.example.viewmodel.FleetViewModel
 import com.example.viewmodel.UiState
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class MainTab(
     val route: String,
@@ -152,8 +178,11 @@ enum class MainTab(
     OVERVIEW("overview", R.string.nav_overview, R.string.nav_short_overview, Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, isPrimaryBottomNav = true),
     EXPENSES("expenses", R.string.nav_expenses, R.string.nav_short_expenses, Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong, isPrimaryBottomNav = true),
     EARNINGS("earnings", R.string.nav_earnings, R.string.nav_short_earnings, Icons.Rounded.TrendingUp, Icons.Outlined.TrendingUp, isPrimaryBottomNav = true),
-    LOAD_QUOTE("load_quote", R.string.nav_load_quote, R.string.nav_short_quote, Icons.Rounded.Route, Icons.Outlined.Route, isPrimaryBottomNav = true),
+    LOAD_QUOTE("load_quote", R.string.nav_cost_calculator, R.string.nav_short_calc, Icons.Rounded.Calculate, Icons.Outlined.Calculate, isPrimaryBottomNav = true),
+    BROKERS("brokers", R.string.nav_brokers_lanes, R.string.nav_brokers_lanes, Icons.Rounded.BusinessCenter, Icons.Outlined.BusinessCenter),
+    RESERVES("reserves", R.string.nav_reserves, R.string.nav_reserves, Icons.Rounded.Savings, Icons.Outlined.Savings),
     MAINTENANCE("maintenance", R.string.nav_maintenance, R.string.nav_maintenance, Icons.Rounded.VerifiedUser, Icons.Outlined.VerifiedUser),
+    VAULT("vault", R.string.nav_cab_card_vault, R.string.nav_cab_card_vault, Icons.Rounded.FolderShared, Icons.Outlined.FolderShared),
     BILLS("bills", R.string.nav_bills, R.string.nav_bills, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
     FLEET("fleet", R.string.nav_fleet, R.string.nav_fleet, Icons.Rounded.LocalShipping, Icons.Outlined.LocalShipping),
     FUEL_CALC("fuel_calc", R.string.nav_fuel_calc, R.string.nav_fuel_calc, Icons.Rounded.Calculate, Icons.Outlined.Calculate),
@@ -197,6 +226,10 @@ fun MainShell(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val receiptCache by viewModel.receiptCache.collectAsStateWithLifecycle()
+    val loadingReceiptIds by viewModel.loadingReceiptIds.collectAsStateWithLifecycle()
+    val docPhotoCache by viewModel.docPhotoCache.collectAsStateWithLifecycle()
+    val loadingDocPhotoIds by viewModel.loadingDocPhotoIds.collectAsStateWithLifecycle()
     val receiptParseState by aiViewModel.receiptParseState.collectAsStateWithLifecycle()
     val earningPrefillDraft by aiViewModel.earningPrefillDraft.collectAsStateWithLifecycle()
     val advisorState by aiViewModel.advisorState.collectAsStateWithLifecycle()
@@ -209,8 +242,19 @@ fun MainShell(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val prefStore = remember(context) { ThemePreferenceStore(context) }
     val isOverviewRoadView by prefStore.overviewRoadViewFlow.collectAsStateWithLifecycle(initialValue = false)
+    val carrierInvoiceProfile by prefStore.carrierInvoiceProfileFlow.collectAsStateWithLifecycle(
+        initialValue = CarrierInvoiceProfile(),
+    )
+    val truckingCostProfile by prefStore.truckingCostProfileFlow.collectAsStateWithLifecycle(
+        initialValue = TruckingCostProfile(),
+    )
+
+    LaunchedEffect(carrierInvoiceProfile.clampedPaymentTermsDays) {
+        viewModel.updateInvoicePaymentTermsDays(carrierInvoiceProfile.clampedPaymentTermsDays)
+    }
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.OVERVIEW) }
+    var calculatorMode by rememberSaveable { mutableStateOf(CalculatorHubMode.COST_CPM) }
     var showNavDropdown by remember { mutableStateOf(false) }
     var showGlobalSearch by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
@@ -238,9 +282,20 @@ fun MainShell(
     var showMaintenanceSheet by remember { mutableStateOf(false) }
     var editingMaintenance by remember { mutableStateOf<MaintenanceItem?>(null) }
 
+    var showReserveGoalsSheet by remember { mutableStateOf(false) }
+
+    var showComplianceDocSheet by remember { mutableStateOf(false) }
+    var editingComplianceDoc by remember { mutableStateOf<ComplianceDoc?>(null) }
+
     // Direct camera receipt capture & full-screen viewer for specific expense entries
     var cameraTargetExpense by remember { mutableStateOf<Expense?>(null) }
     var viewingReceiptExpenseId by remember { mutableStateOf<String?>(null) }
+
+    // Direct camera / gallery photo capture & full-screen viewer for DOT Cab-Card Vault docs
+    var cameraTargetComplianceDoc by remember { mutableStateOf<ComplianceDoc?>(null) }
+    var galleryTargetComplianceDoc by remember { mutableStateOf<ComplianceDoc?>(null) }
+    var viewingComplianceDocId by remember { mutableStateOf<String?>(null) }
+    var isExportingCompliancePdf by remember { mutableStateOf(false) }
 
     val launchReceiptCameraForExpense = rememberCameraReceiptCapture(
         onCaptured = { _, base64 ->
@@ -263,6 +318,60 @@ fun MainShell(
     val startCameraCaptureForExpense: (Expense) -> Unit = { expense ->
         cameraTargetExpense = expense
         launchReceiptCameraForExpense()
+    }
+
+    val launchCameraForComplianceDoc = rememberCameraReceiptCapture(
+        onCaptured = { _, base64 ->
+            val target = cameraTargetComplianceDoc
+            cameraTargetComplianceDoc = null
+            if (target != null) {
+                viewModel.attachComplianceDocPhoto(
+                    docId = target.id,
+                    docTitle = target.title,
+                    photoBase64 = base64,
+                )
+            }
+        },
+        onError = { errMsg ->
+            cameraTargetComplianceDoc = null
+            viewModel.showMessage(errMsg)
+        },
+    )
+
+    val startCameraCaptureForComplianceDoc: (ComplianceDoc) -> Unit = { doc ->
+        cameraTargetComplianceDoc = doc
+        launchCameraForComplianceDoc()
+    }
+
+    val launchGalleryForComplianceDoc = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        val target = galleryTargetComplianceDoc
+        galleryTargetComplianceDoc = null
+        if (uri != null && target != null) {
+            scope.launch {
+                val base64 = withContext(Dispatchers.IO) {
+                    val bmp = decodeReceiptUriToBitmap(context, uri)
+                    if (bmp != null) encodeReceiptBitmapToBase64(bmp) else null
+                }
+                if (base64 != null) {
+                    viewModel.attachComplianceDocPhoto(
+                        docId = target.id,
+                        docTitle = target.title,
+                        photoBase64 = base64,
+                    )
+                } else {
+                    viewModel.showMessage("Could not read selected image")
+                }
+            }
+        }
+    }
+
+    val startGalleryPickerForComplianceDoc: (ComplianceDoc) -> Unit = { doc ->
+        galleryTargetComplianceDoc = doc
+        launchGalleryForComplianceDoc.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
     }
 
     LaunchedEffect(snackbarMessage) {
@@ -667,14 +776,21 @@ fun MainShell(
         },
         floatingActionButton = {
                     if (selectedTab != MainTab.REPORTS && selectedTab != MainTab.LOAD_QUOTE) {
-                        val isEarningsTab = selectedTab == MainTab.EARNINGS
+                        val isEarningsTab = selectedTab == MainTab.EARNINGS || selectedTab == MainTab.BROKERS
                         ExtendedFloatingActionButton(
                             onClick = {
                                 when (selectedTab) {
-                                    MainTab.EARNINGS -> openNewEarning(EarningCategory.FREIGHT_LOAD, null)
+                                    MainTab.EARNINGS, MainTab.BROKERS -> openNewEarning(EarningCategory.FREIGHT_LOAD, null)
+                                    MainTab.RESERVES -> {
+                                        showReserveGoalsSheet = true
+                                    }
                                     MainTab.MAINTENANCE -> {
                                         editingMaintenance = null
                                         showMaintenanceSheet = true
+                                    }
+                                    MainTab.VAULT -> {
+                                        editingComplianceDoc = null
+                                        showComplianceDocSheet = true
                                     }
                                     MainTab.BILLS -> {
                                         editingBill = null
@@ -699,10 +815,10 @@ fun MainShell(
                             },
                             icon = {
                                 Icon(
-                                    imageVector = if (selectedTab == MainTab.FUEL_CALC) {
-                                        Icons.Rounded.LocalGasStation
-                                    } else {
-                                        Icons.Rounded.Add
+                                    imageVector = when (selectedTab) {
+                                        MainTab.FUEL_CALC -> Icons.Rounded.LocalGasStation
+                                        MainTab.RESERVES -> Icons.Rounded.Tune
+                                        else -> Icons.Rounded.Add
                                     },
                                     contentDescription = null,
                                 )
@@ -710,8 +826,10 @@ fun MainShell(
                             text = {
                                 Text(
                                     text = when (selectedTab) {
-                                        MainTab.EARNINGS -> stringResource(R.string.action_log_earning)
+                                        MainTab.EARNINGS, MainTab.BROKERS -> stringResource(R.string.action_log_earning)
+                                        MainTab.RESERVES -> stringResource(R.string.action_edit_targets)
                                         MainTab.MAINTENANCE -> stringResource(R.string.action_add_maintenance)
+                                        MainTab.VAULT -> stringResource(R.string.action_add_compliance_doc)
                                         MainTab.BILLS -> stringResource(R.string.action_add_bill)
                                         MainTab.FLEET -> stringResource(R.string.action_add_truck)
                                         MainTab.FUEL_CALC -> stringResource(R.string.action_log_fuel)
@@ -786,16 +904,30 @@ fun MainShell(
                                     onCaptureReceiptClick = startCameraCaptureForExpense,
                                     onViewReceiptClick = { expense ->
                                         viewingReceiptExpenseId = expense.id
+                                        viewModel.loadExpenseReceipt(expense)
                                     },
                                     onLogBillPaid = { bill -> viewModel.logBillPaid(bill, data.trucks) },
                                     onOpenAllExpenses = { selectedTab = MainTab.EXPENSES },
                                     onOpenEarnings = { selectedTab = MainTab.EARNINGS },
                                     onOpenBills = { selectedTab = MainTab.BILLS },
                                     onOpenFleet = { selectedTab = MainTab.FLEET },
-                                    onOpenFuelCalculator = { selectedTab = MainTab.FUEL_CALC },
+                                    onOpenFuelCalculator = {
+                                        calculatorMode = CalculatorHubMode.FUEL_MPG
+                                        selectedTab = MainTab.LOAD_QUOTE
+                                    },
                                     onOpenReports = { selectedTab = MainTab.REPORTS },
-                                    onOpenLoadQuote = { selectedTab = MainTab.LOAD_QUOTE },
+                                    onOpenLoadQuote = {
+                                        calculatorMode = CalculatorHubMode.LOAD_QUOTE
+                                        selectedTab = MainTab.LOAD_QUOTE
+                                    },
+                                    onOpenCostCalculator = {
+                                        calculatorMode = CalculatorHubMode.COST_CPM
+                                        selectedTab = MainTab.LOAD_QUOTE
+                                    },
                                     onOpenMaintenance = { selectedTab = MainTab.MAINTENANCE },
+                                    onOpenReserves = { selectedTab = MainTab.RESERVES },
+                                    onOpenBrokers = { selectedTab = MainTab.BROKERS },
+                                    onOpenCabCardVault = { selectedTab = MainTab.VAULT },
                                     onSelectPeriodMode = viewModel::selectPeriodMode,
                                     isRoadView = isOverviewRoadView,
                                     onToggleRoadView = { enabled ->
@@ -834,6 +966,7 @@ fun MainShell(
                                     onCaptureReceiptClick = startCameraCaptureForExpense,
                                     onViewReceiptClick = { expense ->
                                         viewingReceiptExpenseId = expense.id
+                                        viewModel.loadExpenseReceipt(expense)
                                     },
                                     onAddExpenseClick = {
                                         openNewExpense(
@@ -841,6 +974,7 @@ fun MainShell(
                                             data.selectedTruckId,
                                         )
                                     },
+                                    onLoadMoreExpenses = viewModel::loadMoreExpenses,
                                 )
 
                                 MainTab.EARNINGS -> EarningsScreen(
@@ -867,6 +1001,100 @@ fun MainShell(
                                                 ?: EarningCategory.FREIGHT_LOAD,
                                             data.selectedTruckId,
                                         )
+                                    },
+                                    onLoadMoreEarnings = viewModel::loadMoreEarnings,
+                                )
+
+                                MainTab.RESERVES -> ReservesScreen(
+                                    data = data,
+                                    isSaving = isSaving,
+                                    onPreviousPeriod = viewModel::selectPreviousMonth,
+                                    onNextPeriod = viewModel::selectNextMonth,
+                                    onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectPeriodMode = viewModel::selectPeriodMode,
+                                    onSelectTruckFilter = viewModel::selectTruckFilter,
+                                    onOpenEditTargets = { showReserveGoalsSheet = true },
+                                    onApplyPreset = { preset ->
+                                        viewModel.applyFinancialGoalPreset(
+                                            preset = preset,
+                                            currentGoal = data.profitReservesSummary.goal,
+                                        )
+                                    },
+                                    onTransferAllRecommended = {
+                                        viewModel.transferAllRecommendedReserves(data.profitReservesSummary)
+                                    },
+                                    onAdjustBucket = { bucket, delta, absVal, onDone ->
+                                        viewModel.adjustReserveBucket(
+                                            currentGoal = data.profitReservesSummary.goal,
+                                            bucket = bucket,
+                                            deltaCents = delta,
+                                            newAbsoluteCents = absVal,
+                                            onSuccess = onDone,
+                                        )
+                                    },
+                                )
+
+                                MainTab.BROKERS -> BrokersLanesScreen(
+                                    data = data,
+                                    carrierProfile = carrierInvoiceProfile,
+                                    isSaving = isSaving,
+                                    onPreviousMonth = viewModel::selectPreviousMonth,
+                                    onNextMonth = viewModel::selectNextMonth,
+                                    onToggleAllTime = viewModel::toggleAllTime,
+                                    onSelectPeriodMode = viewModel::selectPeriodMode,
+                                    onSelectTruckFilter = viewModel::selectTruckFilter,
+                                    onExportLoadInvoicePdf = { earning, invNo ->
+                                        FreightInvoiceExporter.exportAndShareLoadInvoicePdf(
+                                            context = context,
+                                            earning = earning,
+                                            profile = carrierInvoiceProfile,
+                                            invoiceNumberOverride = invNo,
+                                        ).fold(
+                                            onSuccess = { file ->
+                                                viewModel.showMessage("Invoice PDF ready: $file")
+                                            },
+                                            onFailure = { e ->
+                                                viewModel.showMessage(e.localizedMessage ?: "Failed to generate invoice PDF")
+                                            },
+                                        )
+                                    },
+                                    onExportBrokerStatementPdf = { scorecard ->
+                                        FreightInvoiceExporter.exportAndShareBrokerStatementPdf(
+                                            context = context,
+                                            scorecard = scorecard,
+                                            profile = carrierInvoiceProfile,
+                                        ).fold(
+                                            onSuccess = { file ->
+                                                viewModel.showMessage("Broker statement ready: $file")
+                                            },
+                                            onFailure = { e ->
+                                                viewModel.showMessage(e.localizedMessage ?: "Failed to generate broker statement")
+                                            },
+                                        )
+                                    },
+                                    onSendPaymentReminder = { pendingItem ->
+                                        FreightInvoiceExporter.sharePaymentReminder(
+                                            context = context,
+                                            item = pendingItem,
+                                            profile = carrierInvoiceProfile,
+                                        ).onFailure { e ->
+                                            viewModel.showMessage(e.localizedMessage ?: "Unable to open share menu")
+                                        }
+                                    },
+                                    onMarkEarningPaid = viewModel::markEarningPaid,
+                                    onMarkBrokerAllPaid = viewModel::markBrokerPendingPaid,
+                                    onEditLoad = { earning ->
+                                        editingEarning = earning
+                                        showEarningSheet = true
+                                    },
+                                    onLogLoadClick = {
+                                        openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId)
+                                    },
+                                    onSaveCarrierProfile = { updatedProfile ->
+                                        scope.launch {
+                                            prefStore.saveCarrierInvoiceProfile(updatedProfile)
+                                            viewModel.showMessage("Carrier invoice profile saved")
+                                        }
                                     },
                                 )
 
@@ -911,6 +1139,80 @@ fun MainShell(
                                             onSuccess = onDone,
                                         )
                                     },
+                                    onOpenCabCardVault = { selectedTab = MainTab.VAULT },
+                                )
+
+                                MainTab.VAULT -> CabCardVaultScreen(
+                                    data = data,
+                                    carrierProfile = carrierInvoiceProfile,
+                                    isSaving = isSaving,
+                                    isExportingPdf = isExportingCompliancePdf,
+                                    onSelectTruckFilter = viewModel::selectTruckFilter,
+                                    onAddDocumentClick = {
+                                        editingComplianceDoc = null
+                                        showComplianceDocSheet = true
+                                    },
+                                    onEditDocumentClick = { doc ->
+                                        editingComplianceDoc = doc
+                                        showComplianceDocSheet = true
+                                    },
+                                    onCapturePhotoClick = startCameraCaptureForComplianceDoc,
+                                    onPickGalleryPhotoClick = startGalleryPickerForComplianceDoc,
+                                    onViewPhotoClick = { doc ->
+                                        viewingComplianceDocId = doc.id
+                                        viewModel.loadComplianceDocPhoto(doc)
+                                    },
+                                    onInstallStarterPack = {
+                                        viewModel.installCabCardStarterPack(
+                                            trucks = data.trucks,
+                                            selectedTruckId = data.selectedTruckId,
+                                            carrierProfile = carrierInvoiceProfile,
+                                            existingDocs = data.complianceDocs,
+                                        )
+                                    },
+                                    onQuickAddPreset = { preset ->
+                                        viewModel.quickAddCompliancePreset(
+                                            preset = preset,
+                                            trucks = data.trucks,
+                                            selectedTruckId = data.selectedTruckId,
+                                            carrierProfile = carrierInvoiceProfile,
+                                        )
+                                    },
+                                    onExportPdfPacket = { roadsideOnly ->
+                                        if (!isExportingCompliancePdf) {
+                                            isExportingCompliancePdf = true
+                                            scope.launch {
+                                                val targetDocs = if (roadsideOnly) {
+                                                    data.complianceVaultSummary.statuses
+                                                        .filter { it.doc.roadsideRequired }
+                                                        .map { it.doc }
+                                                        .ifEmpty { data.complianceVaultSummary.statuses.map { it.doc } }
+                                                } else {
+                                                    data.complianceVaultSummary.statuses.map { it.doc }
+                                                }
+                                                val photos = viewModel.fetchComplianceDocPhotosForExport(targetDocs)
+                                                val result = CompliancePacketExporter.exportAndShareInspectionPacketPdf(
+                                                    context = context,
+                                                    summary = data.complianceVaultSummary,
+                                                    photosByDocId = photos,
+                                                    carrierProfile = carrierInvoiceProfile,
+                                                    trucks = data.trucks,
+                                                    selectedTruckId = data.selectedTruckId,
+                                                    roadsideOnly = roadsideOnly,
+                                                )
+                                                isExportingCompliancePdf = false
+                                                result.fold(
+                                                    onSuccess = { file ->
+                                                        viewModel.showMessage("DOT Inspection PDF ready: $file")
+                                                    },
+                                                    onFailure = { e ->
+                                                        viewModel.showMessage(e.localizedMessage ?: "Failed to build DOT Inspection PDF")
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onOpenMaintenance = { selectedTab = MainTab.MAINTENANCE },
                                 )
 
                                 MainTab.BILLS -> BillsScreen(
@@ -961,8 +1263,16 @@ fun MainShell(
                                     },
                                 )
 
-                                MainTab.LOAD_QUOTE -> LoadQuoteScreen(
+                                MainTab.LOAD_QUOTE -> TruckingCalculatorsHubScreen(
                                     data = data,
+                                    activeMode = calculatorMode,
+                                    onSelectMode = { calculatorMode = it },
+                                    savedCostProfile = truckingCostProfile,
+                                    carrierProfile = carrierInvoiceProfile,
+                                    isSaving = isSaving,
+                                    onSaveCostProfile = { updated ->
+                                        scope.launch { prefStore.saveTruckingCostProfile(updated) }
+                                    },
                                     onSelectPeriodMode = viewModel::selectPeriodMode,
                                     onPreviousPeriod = viewModel::selectPreviousMonth,
                                     onNextPeriod = viewModel::selectNextMonth,
@@ -974,6 +1284,16 @@ fun MainShell(
                                         presetEarningTruckId = data.selectedTruckId
                                         aiViewModel.applyEarningDraft(draft)
                                         showEarningSheet = true
+                                    },
+                                    onSaveCalculatedFuelExpense = { expense ->
+                                        viewModel.saveExpense(expense, isEdit = false) {}
+                                    },
+                                    onLogFuelForTruck = { truck ->
+                                        openNewExpense(ExpenseCategory.FUEL, truck.id)
+                                    },
+                                    onAddTruckClick = {
+                                        editingTruck = null
+                                        showTruckSheet = true
                                     },
                                     onShowMessage = viewModel::showMessage,
                                 )
@@ -989,6 +1309,7 @@ fun MainShell(
                                     onOpenFuelLog = {
                                         openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId)
                                     },
+                                    onOpenCabCardVault = { selectedTab = MainTab.VAULT },
                                     onShowMessage = viewModel::showMessage,
                                 )
                             }
@@ -1010,6 +1331,10 @@ fun MainShell(
                                         editingMaintenance = item
                                         showMaintenanceSheet = true
                                     },
+                                    onSelectComplianceDoc = { doc ->
+                                        editingComplianceDoc = doc
+                                        showComplianceDocSheet = true
+                                    },
                                     onSelectBill = { bill ->
                                         editingBill = bill
                                         showBillSheet = true
@@ -1026,13 +1351,24 @@ fun MainShell(
 
                             // Sheets
                             if (showExpenseSheet) {
+                                val currentEdit = editingExpense
+                                LaunchedEffect(currentEdit?.id) {
+                                    if (currentEdit != null && currentEdit.hasReceiptPhoto) {
+                                        viewModel.loadExpenseReceipt(currentEdit)
+                                    }
+                                }
+                                val cachedEditReceipt = currentEdit?.let {
+                                    receiptCache[it.id] ?: it.receiptPhotoBase64
+                                }
                                 ExpenseFormSheet(
-                                    existingExpense = editingExpense,
+                                    existingExpense = currentEdit,
                                     initialCategory = presetExpenseCategory,
                                     initialTruckId = presetExpenseTruckId,
                                     trucks = data.trucks,
                                     isSaving = isSaving,
                                     receiptParseState = receiptParseState,
+                                    loadedReceiptBase64 = cachedEditReceipt,
+                                    isLoadingReceipt = currentEdit?.id in loadingReceiptIds,
                                     onScanReceiptBitmap = aiViewModel::parseReceiptImage,
                                     onQuickParseNote = aiViewModel::parseExpenseNote,
                                     onConsumeParseState = aiViewModel::resetReceiptParseState,
@@ -1040,8 +1376,8 @@ fun MainShell(
                                         aiViewModel.resetReceiptParseState()
                                         showExpenseSheet = false
                                     },
-                                    onSave = { expense, isEdit ->
-                                        viewModel.saveExpense(expense, isEdit) {
+                                    onSave = { expense, isEdit, receiptModified ->
+                                        viewModel.saveExpense(expense, isEdit, receiptModified) {
                                             aiViewModel.resetReceiptParseState()
                                             showExpenseSheet = false
                                         }
@@ -1203,11 +1539,67 @@ fun MainShell(
                                 )
                             }
 
-                            // Full-screen receipt photo viewer for a specific expense entry
+                            if (showReserveGoalsSheet) {
+                                ReserveGoalsSheet(
+                                    existingGoal = data.profitReservesSummary.goal,
+                                    isSaving = isSaving,
+                                    onDismiss = { showReserveGoalsSheet = false },
+                                    onSave = { updatedGoal ->
+                                        viewModel.saveFinancialGoal(updatedGoal) {
+                                            showReserveGoalsSheet = false
+                                        }
+                                    },
+                                )
+                            }
+
+                            if (showComplianceDocSheet) {
+                                val currentEditDoc = editingComplianceDoc
+                                LaunchedEffect(currentEditDoc?.id) {
+                                    if (currentEditDoc != null && currentEditDoc.hasPhoto) {
+                                        viewModel.loadComplianceDocPhoto(currentEditDoc)
+                                    }
+                                }
+                                val cachedDocPhoto = currentEditDoc?.let { docPhotoCache[it.id] }
+                                ComplianceDocFormSheet(
+                                    existingDoc = currentEditDoc,
+                                    initialTruckId = data.selectedTruckId,
+                                    trucks = data.trucks,
+                                    loadedPhotoBase64 = cachedDocPhoto,
+                                    isLoadingPhoto = currentEditDoc?.id in loadingDocPhotoIds,
+                                    isSaving = isSaving,
+                                    onDismiss = { showComplianceDocSheet = false },
+                                    onSave = { doc, photoBase64, isEdit, photoModified, syncToMaintenance ->
+                                        viewModel.saveComplianceDoc(
+                                            doc = doc,
+                                            photoBase64 = photoBase64,
+                                            isEdit = isEdit,
+                                            photoModified = photoModified,
+                                            syncToMaintenance = syncToMaintenance,
+                                        ) {
+                                            showComplianceDocSheet = false
+                                        }
+                                    },
+                                    onDelete = { docId ->
+                                        viewModel.deleteComplianceDoc(docId) {
+                                            showComplianceDocSheet = false
+                                        }
+                                    },
+                                )
+                            }
+
+                            // Full-screen lazy-loaded receipt photo viewer for a specific expense entry
                             val viewingExpense = viewingReceiptExpenseId?.let { id ->
                                 data.expenses.firstOrNull { it.id == id }
                             }
-                            val viewingBase64 = viewingExpense?.receiptPhotoBase64
+                            LaunchedEffect(viewingExpense?.id) {
+                                if (viewingExpense != null && viewingExpense.hasReceiptPhoto) {
+                                    viewModel.loadExpenseReceipt(viewingExpense)
+                                }
+                            }
+                            val viewingBase64 = viewingExpense?.let {
+                                receiptCache[it.id] ?: it.receiptPhotoBase64
+                            }
+                            val isViewingReceiptLoading = viewingExpense?.id in loadingReceiptIds
                             if (viewingExpense != null && !viewingBase64.isNullOrBlank()) {
                                 ReceiptPhotoViewerDialog(
                                     title = viewingExpense.title,
@@ -1225,6 +1617,87 @@ fun MainShell(
                                             expenseTitle = viewingExpense.title,
                                             receiptPhotoBase64 = null,
                                         )
+                                    },
+                                )
+                            } else if (viewingExpense != null && isViewingReceiptLoading) {
+                                AlertDialog(
+                                    onDismissRequest = { viewingReceiptExpenseId = null },
+                                    title = { Text("Loading Receipt") },
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                strokeWidth = 2.5.dp,
+                                            )
+                                            Text("Fetching receipt photo…")
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { viewingReceiptExpenseId = null }) {
+                                            Text(stringResource(R.string.action_cancel))
+                                        }
+                                    },
+                                )
+                            }
+
+                            // Full-screen lazy-loaded cab-card document photo viewer
+                            val viewingDoc = viewingComplianceDocId?.let { id ->
+                                data.complianceDocs.firstOrNull { it.id == id }
+                            }
+                            LaunchedEffect(viewingDoc?.id) {
+                                if (viewingDoc != null && viewingDoc.hasPhoto) {
+                                    viewModel.loadComplianceDocPhoto(viewingDoc)
+                                }
+                            }
+                            val viewingDocBase64 = viewingDoc?.let { docPhotoCache[it.id] }
+                            val isViewingDocLoading = viewingDoc?.id in loadingDocPhotoIds
+                            if (viewingDoc != null && !viewingDocBase64.isNullOrBlank()) {
+                                val docSub = listOfNotNull(
+                                    viewingDoc.truckName,
+                                    viewingDoc.documentNumber?.takeIf { it.isNotBlank() }?.let { "#$it" },
+                                    viewingDoc.expirationDateMillis?.let { "Exp ${formatDateShort(it)}" },
+                                ).joinToString(" · ")
+                                ReceiptPhotoViewerDialog(
+                                    title = viewingDoc.title,
+                                    subtitle = docSub,
+                                    receiptPhotoBase64 = viewingDocBase64,
+                                    onDismiss = { viewingComplianceDocId = null },
+                                    onRetakeWithCamera = {
+                                        viewingComplianceDocId = null
+                                        startCameraCaptureForComplianceDoc(viewingDoc)
+                                    },
+                                    onRemovePhoto = {
+                                        viewingComplianceDocId = null
+                                        viewModel.attachComplianceDocPhoto(
+                                            docId = viewingDoc.id,
+                                            docTitle = viewingDoc.title,
+                                            photoBase64 = null,
+                                        )
+                                    },
+                                )
+                            } else if (viewingDoc != null && isViewingDocLoading) {
+                                AlertDialog(
+                                    onDismissRequest = { viewingComplianceDocId = null },
+                                    title = { Text("Loading Cab-Card Scan") },
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                strokeWidth = 2.5.dp,
+                                            )
+                                            Text("Fetching document photo…")
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { viewingComplianceDocId = null }) {
+                                            Text(stringResource(R.string.action_cancel))
+                                        }
                                     },
                                 )
                             }

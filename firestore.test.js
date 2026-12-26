@@ -141,8 +141,10 @@ test("Owner can create, list, partially update, and delete a truck; invalid payl
     })
   );
 
-  // List query matching Kotlin repository observeTrucks()
-  await assertSucceeds(aliceDb.collection(`users/${ALICE_UID}/trucks`).get());
+  // Bounded list query matching Kotlin repository observeTrucks()
+  await assertSucceeds(aliceDb.collection(`users/${ALICE_UID}/trucks`).limit(100).get());
+  // Unbounded list query is rejected by isBoundedList(500)
+  await assertFails(aliceDb.collection(`users/${ALICE_UID}/trucks`).get());
 
   // Partial odometer update
   await assertSucceeds(
@@ -369,11 +371,26 @@ test("Owner can create and update expenses linked to existing truck or FLEET_GEN
     })
   );
 
-  // Query matching Kotlin repository observeExpenses()
+  // Bounded windowed query matching Kotlin repository observeExpenses()
   await assertSucceeds(
     aliceDb
       .collection(`users/${ALICE_UID}/expenses`)
       .orderBy("expenseDateMillis", "desc")
+      .limit(100)
+      .get()
+  );
+  // Unbounded or oversized list queries are rejected
+  await assertFails(
+    aliceDb
+      .collection(`users/${ALICE_UID}/expenses`)
+      .orderBy("expenseDateMillis", "desc")
+      .get()
+  );
+  await assertFails(
+    aliceDb
+      .collection(`users/${ALICE_UID}/expenses`)
+      .orderBy("expenseDateMillis", "desc")
+      .limit(501)
       .get()
   );
 });
@@ -417,8 +434,11 @@ test("Owner can create, list, mark paid, and update recurring monthly bills", as
     })
   );
 
-  // List query matching Kotlin repository observeRecurringBills()
+  // Bounded list query matching Kotlin repository observeRecurringBills()
   await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/recurring_bills`).limit(100).get()
+  );
+  await assertFails(
     aliceDb.collection(`users/${ALICE_UID}/recurring_bills`).get()
   );
 });
@@ -610,8 +630,15 @@ test("Owner can create, list, mark paid, update, and delete earnings; invalid pa
     })
   );
 
-  // Query matching Kotlin repository observeEarnings()
+  // Bounded query matching Kotlin repository observeEarnings()
   await assertSucceeds(
+    aliceDb
+      .collection(`users/${ALICE_UID}/earnings`)
+      .orderBy("earningDateMillis", "desc")
+      .limit(100)
+      .get()
+  );
+  await assertFails(
     aliceDb
       .collection(`users/${ALICE_UID}/earnings`)
       .orderBy("earningDateMillis", "desc")
@@ -791,8 +818,11 @@ test("Owner can create, list, log completed, update, and delete maintenance_item
     })
   );
 
-  // List query matching Kotlin repository observeMaintenanceItems()
+  // Bounded list query matching Kotlin repository observeMaintenanceItems()
   await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).limit(200).get()
+  );
+  await assertFails(
     aliceDb.collection(`users/${ALICE_UID}/maintenance_items`).get()
   );
 
@@ -801,4 +831,447 @@ test("Owner can create, list, log completed, update, and delete maintenance_item
   );
 });
 
+// --- PROFIT RESERVES, TAX BUCKETS & WEEKLY GOALS ---
 
+test("Unauthenticated and cross-user access to financial_goals is strictly denied", async () => {
+  const created = pastDate(10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection(`users/${ALICE_UID}/financial_goals`)
+      .doc("default")
+      .set({
+        userId: ALICE_UID,
+        presetKey: "solo_balanced",
+        weeklyProfitGoalCents: 250000,
+        monthlyProfitGoalCents: 1000000,
+        taxReservePercent: 25.0,
+        maintenanceReserveCentsPerMile: 15,
+        emergencyReservePercent: 10.0,
+        taxGoalCents: 500000,
+        maintenanceGoalCents: 1000000,
+        emergencyGoalCents: 1000000,
+        taxSavedCents: 120000,
+        maintenanceSavedCents: 240000,
+        emergencySavedCents: 180000,
+        createdAt: created,
+        updatedAt: created,
+      });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/financial_goals`).get());
+  await assertFails(
+    unauthDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").get()
+  );
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/financial_goals`).get());
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").get()
+  );
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").update({
+      taxSavedCents: 0,
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Owner can create, update targets, deposit into buckets, and invalid financial_goals fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(10000);
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").set({
+      userId: ALICE_UID,
+      presetKey: "solo_balanced",
+      weeklyProfitGoalCents: 250000,
+      monthlyProfitGoalCents: 1000000,
+      taxReservePercent: 25.0,
+      maintenanceReserveCentsPerMile: 15,
+      emergencyReservePercent: 10.0,
+      taxGoalCents: 500000,
+      maintenanceGoalCents: 1000000,
+      emergencyGoalCents: 1000000,
+      taxSavedCents: 0,
+      maintenanceSavedCents: 0,
+      emergencySavedCents: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Quick reserve bucket deposit update
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").update({
+      taxSavedCents: 62500,
+      maintenanceSavedCents: 45000,
+      emergencySavedCents: 25000,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Full preset & target update
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").update({
+      presetKey: "new_truck_shield",
+      weeklyProfitGoalCents: 300000,
+      monthlyProfitGoalCents: 1200000,
+      taxReservePercent: 28.0,
+      maintenanceReserveCentsPerMile: 20,
+      emergencyReservePercent: 12.0,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject out-of-range taxReservePercent (> 60)
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").update({
+      taxReservePercent: 75.0,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Reject invalid presetKey
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").update({
+      presetKey: "magic_money",
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Reject immutable createdAt edit
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").update({
+      createdAt: pastDate(200),
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Observe/read matching Kotlin repository
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/financial_goals`).doc("default").get()
+  );
+
+  // Reject non-default goal doc ID and collection list on singleton financial_goals
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/financial_goals`).doc("other_goal").set({
+      userId: ALICE_UID,
+      presetKey: "solo_balanced",
+      weeklyProfitGoalCents: 250000,
+      monthlyProfitGoalCents: 1000000,
+      taxReservePercent: 25.0,
+      maintenanceReserveCentsPerMile: 15,
+      emergencyReservePercent: 10.0,
+      taxGoalCents: 500000,
+      maintenanceGoalCents: 1000000,
+      emergencyGoalCents: 1000000,
+      taxSavedCents: 0,
+      maintenanceSavedCents: 0,
+      emergencySavedCents: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/financial_goals`).limit(10).get()
+  );
+});
+
+// --- LAZY EXPENSE RECEIPTS SUBCOLLECTION, BATCH ATOMICITY & HARDENING ---
+
+test("Lazy expense_receipts subcollection enforces owner-only single-doc access, batch creation, and size bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = pastDate(10000);
+  const sampleBase64 = Buffer.from("fake-jpeg-receipt-data").toString("base64");
+
+  // Root user doc itself is locked down
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({ role: "admin" })
+  );
+
+  // Orphan receipt without matching expense fails (existsAfter check)
+  await assertFails(
+    aliceDb
+      .collection(`users/${ALICE_UID}/expense_receipts`)
+      .doc("exp_missing")
+      .set({
+        userId: ALICE_UID,
+        expenseId: "exp_missing",
+        photoBase64: sampleBase64,
+        updatedAt: created,
+      })
+  );
+
+  // Atomic WriteBatch creating lightweight Expense (hasReceipt: true) + ExpenseReceipt succeeds
+  const batch = aliceDb.batch();
+  const expRef = aliceDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_batched_1");
+  const receiptRef = aliceDb
+    .collection(`users/${ALICE_UID}/expense_receipts`)
+    .doc("exp_batched_1");
+  batch.set(expRef, {
+    userId: ALICE_UID,
+    truckId: "FLEET_GENERAL",
+    truckName: "All Fleet",
+    category: "FUEL",
+    title: "Love's Diesel Stop",
+    amountCents: 41200,
+    expenseDateMillis: Date.now() - 3600000,
+    paymentMethod: "FUEL_CARD",
+    recurring: false,
+    taxDeductible: true,
+    hasReceipt: true,
+    createdAt: created,
+    updatedAt: created,
+  });
+  batch.set(receiptRef, {
+    userId: ALICE_UID,
+    expenseId: "exp_batched_1",
+    photoBase64: sampleBase64,
+    updatedAt: created,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Owner can single-doc get receipt, but bulk listing receipts is always denied
+  await assertSucceeds(receiptRef.get());
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/expense_receipts`).limit(10).get()
+  );
+
+  // Cross-user and unauthenticated access to receipt is strictly denied
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/expense_receipts`).doc("exp_batched_1").get()
+  );
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/expense_receipts`).doc("exp_batched_1").delete()
+  );
+  await assertFails(
+    unauthDb.collection(`users/${ALICE_UID}/expense_receipts`).doc("exp_batched_1").get()
+  );
+
+  // Owner can replace receipt via set() with monotonic updatedAt
+  const updatedTime = pastDate(2000);
+  await assertSucceeds(
+    receiptRef.set({
+      userId: ALICE_UID,
+      expenseId: "exp_batched_1",
+      photoBase64: Buffer.from("updated-receipt-jpeg").toString("base64"),
+      updatedAt: updatedTime,
+    })
+  );
+
+  // Timestamp rollback (updatedAt < existing().updatedAt) is rejected
+  await assertFails(
+    receiptRef.set({
+      userId: ALICE_UID,
+      expenseId: "exp_batched_1",
+      photoBase64: sampleBase64,
+      updatedAt: pastDate(9000),
+    })
+  );
+
+  // Oversized receipt (> 450,000 chars) is rejected
+  await assertFails(
+    receiptRef.set({
+      userId: ALICE_UID,
+      expenseId: "exp_batched_1",
+      photoBase64: "A".repeat(450001),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Atomic batch delete of expense + receipt succeeds
+  const delBatch = aliceDb.batch();
+  delBatch.delete(expRef);
+  delBatch.delete(receiptRef);
+  await assertSucceeds(delBatch.commit());
+});
+
+// --- DOT COMPLIANCE CAB-CARD DOCUMENT VAULT & LAZY PHOTOS ---
+
+test("Unauthenticated and cross-user access to compliance_docs and compliance_doc_photos is strictly denied", async () => {
+  const created = pastDate(10000);
+  const sampleBase64 = Buffer.from("fake-cab-card-jpeg").toString("base64");
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection(`users/${ALICE_UID}/compliance_docs`).doc("doc_cdl_1").set({
+      userId: ALICE_UID,
+      truckId: "FLEET_GENERAL",
+      truckName: "All Fleet",
+      category: "CDL_LICENSE",
+      title: "Commercial Driver's License (CDL)",
+      documentNumber: "TX-CDL-994120",
+      issuingAuthority: "Texas DPS",
+      expirationDateMillis: Date.now() + 86400000 * 180,
+      roadsideRequired: true,
+      hasPhoto: true,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection(`users/${ALICE_UID}/compliance_doc_photos`).doc("doc_cdl_1").set({
+      userId: ALICE_UID,
+      docId: "doc_cdl_1",
+      photoBase64: sampleBase64,
+      updatedAt: created,
+    });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/compliance_docs`).limit(50).get());
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/compliance_docs`).doc("doc_cdl_1").get());
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/compliance_doc_photos`).doc("doc_cdl_1").get());
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/compliance_docs`).limit(50).get());
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/compliance_docs`).doc("doc_cdl_1").get());
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/compliance_doc_photos`).doc("doc_cdl_1").get());
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/compliance_docs`).doc("doc_cdl_1").update({
+      hasPhoto: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/compliance_docs`).doc("doc_cdl_1").delete());
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/compliance_doc_photos`).doc("doc_cdl_1").delete());
+});
+
+test("Owner can batch create, list, attach/replace photo, update, and batch delete compliance_docs; invalid payloads fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(10000);
+  const sampleBase64 = Buffer.from("fake-irp-cab-card-jpeg").toString("base64");
+
+  // Create truck first
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/trucks`).doc("truck_701").set({
+      userId: ALICE_UID,
+      name: "Unit #701 Cascadia",
+      odometerMiles: 290000,
+      monthlyPaymentCents: 240000,
+      monthlyInsuranceCents: 100000,
+      archived: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Orphan photo without matching compliance_doc fails (existsAfter)
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/compliance_doc_photos`).doc("doc_orphan").set({
+      userId: ALICE_UID,
+      docId: "doc_orphan",
+      photoBase64: sampleBase64,
+      updatedAt: created,
+    })
+  );
+
+  // Atomic batch create: compliance_doc + compliance_doc_photo succeeds
+  const batch = aliceDb.batch();
+  const docRef = aliceDb.collection(`users/${ALICE_UID}/compliance_docs`).doc("doc_irp_701");
+  const photoRef = aliceDb.collection(`users/${ALICE_UID}/compliance_doc_photos`).doc("doc_irp_701");
+  batch.set(docRef, {
+    userId: ALICE_UID,
+    truckId: "truck_701",
+    truckName: "Unit #701 Cascadia",
+    category: "CAB_CARD_IRP",
+    title: "Cab Card / IRP Registration",
+    documentNumber: "IRP-TX-88241",
+    issuingAuthority: "Texas DMV",
+    issueDateMillis: Date.now() - 86400000 * 60,
+    expirationDateMillis: Date.now() + 86400000 * 300,
+    roadsideRequired: true,
+    hasPhoto: true,
+    notes: "Apportioned 48 states",
+    createdAt: created,
+    updatedAt: created,
+  });
+  batch.set(photoRef, {
+    userId: ALICE_UID,
+    docId: "doc_irp_701",
+    photoBase64: sampleBase64,
+    updatedAt: created,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Bounded list query succeeds; unbounded or >200 list fails; listing photo subcollection fails
+  await assertSucceeds(aliceDb.collection(`users/${ALICE_UID}/compliance_docs`).limit(200).get());
+  await assertFails(aliceDb.collection(`users/${ALICE_UID}/compliance_docs`).get());
+  await assertFails(aliceDb.collection(`users/${ALICE_UID}/compliance_docs`).limit(201).get());
+  await assertSucceeds(photoRef.get());
+  await assertFails(aliceDb.collection(`users/${ALICE_UID}/compliance_doc_photos`).limit(10).get());
+
+  // Replace photo with monotonic updatedAt succeeds
+  await assertSucceeds(
+    photoRef.set({
+      userId: ALICE_UID,
+      docId: "doc_irp_701",
+      photoBase64: Buffer.from("updated-irp-scan").toString("base64"),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Reject oversized photo (>450,000 chars)
+  await assertFails(
+    photoRef.set({
+      userId: ALICE_UID,
+      docId: "doc_irp_701",
+      photoBase64: "B".repeat(450001),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Reject invalid category
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/compliance_docs`).doc("doc_bad_cat").set({
+      userId: ALICE_UID,
+      truckId: "FLEET_GENERAL",
+      truckName: "All Fleet",
+      category: "PASSPORT_INVALID",
+      title: "Bad Category",
+      roadsideRequired: false,
+      hasPhoto: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject orphan truckId
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/compliance_docs`).doc("doc_bad_truck").set({
+      userId: ALICE_UID,
+      truckId: "ghost_truck",
+      truckName: "Ghost Truck",
+      category: "DOT_INSPECTION",
+      title: "Annual DOT",
+      roadsideRequired: true,
+      hasPhoto: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject immutable createdAt edit
+  await assertFails(
+    docRef.update({
+      createdAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Batch truck rename update succeeds
+  await assertSucceeds(
+    docRef.update({
+      truckName: "Unit #701 Freightliner",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Atomic batch delete of compliance_doc + photo succeeds
+  const delBatch = aliceDb.batch();
+  delBatch.delete(docRef);
+  delBatch.delete(photoRef);
+  await assertSucceeds(delBatch.commit());
+});

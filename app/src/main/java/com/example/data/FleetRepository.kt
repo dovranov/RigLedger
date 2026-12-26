@@ -10,6 +10,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,13 @@ import kotlinx.coroutines.tasks.await
 
 private val VALID_DOC_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
 const val MAX_RECEIPT_BASE64_LENGTH = 450_000
+const val LEDGER_PAGE_SIZE = 100L
+const val MAX_QUERY_LIMIT = 500L
+const val MAX_TRUCKS_LIMIT = 100L
+const val MAX_BILLS_LIMIT = 100L
+const val MAX_MAINTENANCE_LIMIT = 200L
+const val MAX_COMPLIANCE_DOCS_LIMIT = 200L
+private const val MAX_BATCH_OPS = 450
 
 class FleetRepository(
     private val db: FirebaseFirestore,
@@ -51,6 +59,9 @@ class FleetRepository(
     private fun expensesRef(uid: String) =
         db.collection("users").document(uid).collection("expenses")
 
+    private fun expenseReceiptsRef(uid: String) =
+        db.collection("users").document(uid).collection("expense_receipts")
+
     private fun billsRef(uid: String) =
         db.collection("users").document(uid).collection("recurring_bills")
 
@@ -60,13 +71,32 @@ class FleetRepository(
     private fun maintenanceRef(uid: String) =
         db.collection("users").document(uid).collection("maintenance_items")
 
-    // --- REALTIME OBSERVATION FLOWS ---
+    private fun financialGoalsRef(uid: String) =
+        db.collection("users").document(uid).collection("financial_goals")
+
+    private fun complianceDocsRef(uid: String) =
+        db.collection("users").document(uid).collection("compliance_docs")
+
+    private fun complianceDocPhotosRef(uid: String) =
+        db.collection("users").document(uid).collection("compliance_doc_photos")
+
+    private suspend fun commitInBatches(operations: List<(WriteBatch) -> Unit>) {
+        if (operations.isEmpty()) return
+        operations.chunked(MAX_BATCH_OPS).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { op -> op(batch) }
+            batch.commit().await()
+        }
+    }
+
+    // --- REALTIME OBSERVATION FLOWS (BOUNDED & WINDOWED) ---
 
     fun observeTrucks(userId: String): Flow<List<Truck>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/trucks"
         emitAll(
             trucksRef(uid)
+                .limit(MAX_TRUCKS_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -81,12 +111,24 @@ class FleetRepository(
         )
     }.flowOn(Dispatchers.Default)
 
-    fun observeExpenses(userId: String): Flow<List<Expense>> = flow {
+    fun observeExpenses(
+        userId: String,
+        minDateMillis: Long? = null,
+        limit: Long = LEDGER_PAGE_SIZE,
+    ): Flow<List<Expense>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/expenses"
+        val safeLimit = limit.coerceIn(1L, MAX_QUERY_LIMIT)
+        var query: Query = expensesRef(uid)
+        if (minDateMillis != null && minDateMillis > 0L) {
+            query = query.whereGreaterThanOrEqualTo("expenseDateMillis", minDateMillis)
+        }
+        query = query
+            .orderBy("expenseDateMillis", Query.Direction.DESCENDING)
+            .limit(safeLimit)
+
         emitAll(
-            expensesRef(uid)
-                .orderBy("expenseDateMillis", Query.Direction.DESCENDING)
+            query
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -101,11 +143,75 @@ class FleetRepository(
         )
     }.flowOn(Dispatchers.Default)
 
+    /**
+     * Cursor-based pagination for loading older expense pages on demand without re-reading
+     * documents already streamed by [observeExpenses].
+     */
+    suspend fun fetchOlderExpensesPage(
+        userId: String,
+        lastExpenseDateMillis: Long,
+        minDateMillis: Long? = null,
+        pageSize: Long = LEDGER_PAGE_SIZE,
+    ): Result<List<Expense>> {
+        val path = "users/$userId/expenses"
+        return try {
+            val uid = requireUserId(userId)
+            val safeLimit = pageSize.coerceIn(1L, MAX_QUERY_LIMIT)
+            var query: Query = expensesRef(uid)
+            if (minDateMillis != null && minDateMillis > 0L) {
+                query = query.whereGreaterThanOrEqualTo("expenseDateMillis", minDateMillis)
+            }
+            val snapshot = query
+                .orderBy("expenseDateMillis", Query.Direction.DESCENDING)
+                .startAfter(lastExpenseDateMillis)
+                .limit(safeLimit)
+                .get()
+                .await()
+            val items = snapshot.toObjects(
+                Expense::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Lazy single-document fetch for a receipt photo stored in expense_receipts/{expenseId}.
+     * Avoids downloading heavy Base64 strings during normal ledger listing.
+     */
+    suspend fun getExpenseReceipt(userId: String, expenseId: String): Result<String?> {
+        var path = "users/$userId/expense_receipts/$expenseId"
+        return try {
+            val uid = requireUserId(userId)
+            require(expenseId.isNotBlank()) { "Expense ID is required." }
+            val docRef = expenseReceiptsRef(uid).document(expenseId)
+            path = docRef.path
+            val snapshot = docRef.get().await()
+            val photoBase64 = if (snapshot.exists()) {
+                snapshot.getString("photoBase64")?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            Result.success(photoBase64)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
     fun observeRecurringBills(userId: String): Flow<List<RecurringBill>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/recurring_bills"
         emitAll(
             billsRef(uid)
+                .limit(MAX_BILLS_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -120,12 +226,24 @@ class FleetRepository(
         )
     }.flowOn(Dispatchers.Default)
 
-    fun observeEarnings(userId: String): Flow<List<Earning>> = flow {
+    fun observeEarnings(
+        userId: String,
+        minDateMillis: Long? = null,
+        limit: Long = LEDGER_PAGE_SIZE,
+    ): Flow<List<Earning>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/earnings"
+        val safeLimit = limit.coerceIn(1L, MAX_QUERY_LIMIT)
+        var query: Query = earningsRef(uid)
+        if (minDateMillis != null && minDateMillis > 0L) {
+            query = query.whereGreaterThanOrEqualTo("earningDateMillis", minDateMillis)
+        }
+        query = query
+            .orderBy("earningDateMillis", Query.Direction.DESCENDING)
+            .limit(safeLimit)
+
         emitAll(
-            earningsRef(uid)
-                .orderBy("earningDateMillis", Query.Direction.DESCENDING)
+            query
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -140,11 +258,48 @@ class FleetRepository(
         )
     }.flowOn(Dispatchers.Default)
 
+    /**
+     * Cursor-based pagination for loading older earnings/loads on demand.
+     */
+    suspend fun fetchOlderEarningsPage(
+        userId: String,
+        lastEarningDateMillis: Long,
+        minDateMillis: Long? = null,
+        pageSize: Long = LEDGER_PAGE_SIZE,
+    ): Result<List<Earning>> {
+        val path = "users/$userId/earnings"
+        return try {
+            val uid = requireUserId(userId)
+            val safeLimit = pageSize.coerceIn(1L, MAX_QUERY_LIMIT)
+            var query: Query = earningsRef(uid)
+            if (minDateMillis != null && minDateMillis > 0L) {
+                query = query.whereGreaterThanOrEqualTo("earningDateMillis", minDateMillis)
+            }
+            val snapshot = query
+                .orderBy("earningDateMillis", Query.Direction.DESCENDING)
+                .startAfter(lastEarningDateMillis)
+                .limit(safeLimit)
+                .get()
+                .await()
+            val items = snapshot.toObjects(
+                Earning::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
     fun observeMaintenanceItems(userId: String): Flow<List<MaintenanceItem>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/maintenance_items"
         emitAll(
             maintenanceRef(uid)
+                .limit(MAX_MAINTENANCE_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -158,6 +313,80 @@ class FleetRepository(
                 }
         )
     }.flowOn(Dispatchers.Default)
+
+    fun observeFinancialGoalState(userId: String): Flow<Pair<FinancialGoal, Boolean>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/financial_goals/$DEFAULT_FINANCIAL_GOAL_DOC_ID"
+        emitAll(
+            financialGoalsRef(uid)
+                .document(DEFAULT_FINANCIAL_GOAL_DOC_ID)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        val goal = snapshot.toObject(
+                            FinancialGoal::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ) ?: FinancialGoal(userId = uid)
+                        goal to true
+                    } else {
+                        FinancialGoal(userId = uid) to false
+                    }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, uid, path)
+                    throw error
+                }
+        )
+    }.flowOn(Dispatchers.Default)
+
+    fun observeFinancialGoal(userId: String): Flow<FinancialGoal> =
+        observeFinancialGoalState(userId).map { it.first }
+
+    fun observeComplianceDocs(userId: String): Flow<List<ComplianceDoc>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/compliance_docs"
+        emitAll(
+            complianceDocsRef(uid)
+                .limit(MAX_COMPLIANCE_DOCS_LIMIT)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        ComplianceDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, uid, path)
+                    throw error
+                }
+        )
+    }.flowOn(Dispatchers.Default)
+
+    /**
+     * Lazy single-document fetch for a cab-card / DOT document photo stored in
+     * compliance_doc_photos/{docId} so list queries remain lightweight.
+     */
+    suspend fun getComplianceDocPhoto(userId: String, docId: String): Result<String?> {
+        var path = "users/$userId/compliance_doc_photos/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            require(docId.isNotBlank()) { "Document ID is required." }
+            val docRef = complianceDocPhotosRef(uid).document(docId)
+            path = docRef.path
+            val snapshot = docRef.get().await()
+            val photoBase64 = if (snapshot.exists()) {
+                snapshot.getString("photoBase64")?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+            Result.success(photoBase64)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
 
     private fun logStreamErrorIfActive(error: Throwable, uid: String, path: String) {
         val firestoreError = generateSequence(error) { it.cause }
@@ -231,7 +460,14 @@ class FleetRepository(
         )
     }
 
-    suspend fun updateTruck(userId: String, truck: Truck): Result<Unit> {
+    suspend fun updateTruck(
+        userId: String,
+        truck: Truck,
+        previousName: String? = null,
+        linkedBillIds: List<String> = emptyList(),
+        linkedMaintenanceIds: List<String> = emptyList(),
+        linkedComplianceDocIds: List<String> = emptyList(),
+    ): Result<Unit> {
         var path = "users/$userId/trucks/${truck.id}"
         return try {
             val uid = requireUserId(userId)
@@ -243,7 +479,28 @@ class FleetRepository(
             val docRef = trucksRef(uid).document(truck.id)
             path = docRef.path
             val updates = buildTruckMap(uid = uid, truck = truck.copy(name = cleanName), includeCreateFields = false)
-            docRef.update(updates).await()
+
+            val nameChanged = previousName != null && previousName.trim() != cleanName
+            if (nameChanged && (linkedBillIds.isNotEmpty() || linkedMaintenanceIds.isNotEmpty() || linkedComplianceDocIds.isNotEmpty())) {
+                val ops = mutableListOf<(WriteBatch) -> Unit>()
+                ops += { batch -> batch.update(docRef, updates) }
+                val renamePayload = mapOf(
+                    "truckName" to cleanName,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                linkedBillIds.forEach { billId ->
+                    ops += { batch -> batch.update(billsRef(uid).document(billId), renamePayload) }
+                }
+                linkedMaintenanceIds.forEach { itemId ->
+                    ops += { batch -> batch.update(maintenanceRef(uid).document(itemId), renamePayload) }
+                }
+                linkedComplianceDocIds.forEach { docId ->
+                    ops += { batch -> batch.update(complianceDocsRef(uid).document(docId), renamePayload) }
+                }
+                commitInBatches(ops)
+            } else {
+                docRef.update(updates).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -276,14 +533,37 @@ class FleetRepository(
         }
     }
 
-    suspend fun deleteTruck(userId: String, truckId: String): Result<Unit> {
+    suspend fun deleteTruck(
+        userId: String,
+        truckId: String,
+        linkedBillIds: List<String> = emptyList(),
+        linkedMaintenanceIds: List<String> = emptyList(),
+        linkedComplianceDocIds: List<String> = emptyList(),
+    ): Result<Unit> {
         var path = "users/$userId/trucks/$truckId"
         return try {
             val uid = requireUserId(userId)
             require(truckId.isNotBlank()) { "Truck ID is required." }
             val docRef = trucksRef(uid).document(truckId)
             path = docRef.path
-            docRef.delete().await()
+
+            val ops = mutableListOf<(WriteBatch) -> Unit>()
+            val reassignPayload = mapOf(
+                "truckId" to FLEET_GENERAL_TRUCK_ID,
+                "truckName" to FLEET_GENERAL_TRUCK_NAME,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            linkedBillIds.forEach { billId ->
+                ops += { batch -> batch.update(billsRef(uid).document(billId), reassignPayload) }
+            }
+            linkedMaintenanceIds.forEach { itemId ->
+                ops += { batch -> batch.update(maintenanceRef(uid).document(itemId), reassignPayload) }
+            }
+            linkedComplianceDocIds.forEach { docId ->
+                ops += { batch -> batch.update(complianceDocsRef(uid).document(docId), reassignPayload) }
+            }
+            ops += { batch -> batch.delete(docRef) }
+            commitInBatches(ops)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -332,9 +612,13 @@ class FleetRepository(
         return updateMap
     }
 
-    // --- EXPENSE MUTATIONS ---
+    // --- EXPENSE MUTATIONS (ATOMIC BATCHES + LAZY RECEIPT SUBCOLLECTION) ---
 
-    suspend fun addExpense(userId: String, expense: Expense): Result<String> {
+    suspend fun addExpense(
+        userId: String,
+        expense: Expense,
+        currentTruckOdometer: Long? = null,
+    ): Result<String> {
         var path = "users/$userId/expenses"
         return try {
             val uid = requireUserId(userId)
@@ -342,23 +626,41 @@ class FleetRepository(
             val docRef = expensesRef(uid).document()
             path = docRef.path
 
-            val payload = buildExpenseCreateMap(uid, expense)
-            docRef.set(payload).await()
+            val cleanReceipt = expense.receiptPhotoBase64?.trim()?.takeIf { it.isNotEmpty() }
+            val lightweightExpense = expense.copy(
+                hasReceipt = cleanReceipt != null || expense.hasReceipt,
+                receiptPhotoBase64 = null,
+            )
 
-            // Also update truck odometer if this expense has a higher reading
             val odo = expense.odometerMiles
-            if (expense.truckId != FLEET_GENERAL_TRUCK_ID && odo != null && odo > 0L) {
-                val truckSnap = trucksRef(uid).document(expense.truckId).get().await()
-                val existingOdo = truckSnap.getLong("odometerMiles") ?: 0L
-                if (odo > existingOdo) {
-                    trucksRef(uid).document(expense.truckId).update(
-                        mapOf(
-                            "odometerMiles" to odo,
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        )
-                    ).await()
+            val shouldUpdateTruckOdo = if (expense.truckId != FLEET_GENERAL_TRUCK_ID && odo != null && odo > 0L) {
+                val existingOdo = currentTruckOdometer ?: run {
+                    val truckSnap = trucksRef(uid).document(expense.truckId).get().await()
+                    if (truckSnap.exists()) truckSnap.getLong("odometerMiles") ?: 0L else Long.MAX_VALUE
                 }
+                odo > existingOdo
+            } else {
+                false
             }
+
+            val batch = db.batch()
+            batch.set(docRef, buildExpenseCreateMap(uid, lightweightExpense))
+            if (cleanReceipt != null) {
+                batch.set(
+                    expenseReceiptsRef(uid).document(docRef.id),
+                    buildExpenseReceiptMap(uid, docRef.id, cleanReceipt),
+                )
+            }
+            if (shouldUpdateTruckOdo && odo != null) {
+                batch.update(
+                    trucksRef(uid).document(expense.truckId),
+                    mapOf(
+                        "odometerMiles" to odo,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            batch.commit().await()
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -368,7 +670,12 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateExpense(userId: String, expense: Expense): Result<Unit> {
+    suspend fun updateExpense(
+        userId: String,
+        expense: Expense,
+        currentTruckOdometer: Long? = null,
+        receiptUpdated: Boolean = true,
+    ): Result<Unit> {
         var path = "users/$userId/expenses/${expense.id}"
         return try {
             val uid = requireUserId(userId)
@@ -376,7 +683,52 @@ class FleetRepository(
             validateExpense(expense)
             val docRef = expensesRef(uid).document(expense.id)
             path = docRef.path
-            docRef.update(buildExpenseUpdateMap(expense)).await()
+
+            val cleanReceipt = expense.receiptPhotoBase64?.trim()?.takeIf { it.isNotEmpty() }
+            val hasReceiptFlag = if (receiptUpdated) {
+                cleanReceipt != null
+            } else {
+                expense.hasReceipt || cleanReceipt != null
+            }
+            val lightweightExpense = expense.copy(
+                hasReceipt = hasReceiptFlag,
+                receiptPhotoBase64 = null,
+            )
+
+            val batch = db.batch()
+            batch.update(
+                docRef,
+                buildExpenseUpdateMap(
+                    expense = lightweightExpense,
+                    clearLegacyInlineReceipt = receiptUpdated || cleanReceipt != null,
+                ),
+            )
+
+            if (receiptUpdated) {
+                val receiptDocRef = expenseReceiptsRef(uid).document(expense.id)
+                if (cleanReceipt != null) {
+                    batch.set(receiptDocRef, buildExpenseReceiptMap(uid, expense.id, cleanReceipt))
+                } else {
+                    batch.delete(receiptDocRef)
+                }
+            }
+
+            val odo = expense.odometerMiles
+            if (expense.truckId != FLEET_GENERAL_TRUCK_ID &&
+                odo != null &&
+                currentTruckOdometer != null &&
+                odo > currentTruckOdometer
+            ) {
+                batch.update(
+                    trucksRef(uid).document(expense.truckId),
+                    mapOf(
+                        "odometerMiles" to odo,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -393,7 +745,10 @@ class FleetRepository(
             require(expenseId.isNotBlank()) { "Expense ID is required." }
             val docRef = expensesRef(uid).document(expenseId)
             path = docRef.path
-            docRef.delete().await()
+            val batch = db.batch()
+            batch.delete(docRef)
+            batch.delete(expenseReceiptsRef(uid).document(expenseId))
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -419,13 +774,24 @@ class FleetRepository(
                 }
             }
             val docRef = expensesRef(uid).document(expenseId)
+            val receiptRef = expenseReceiptsRef(uid).document(expenseId)
             path = docRef.path
-            docRef.update(
+
+            val batch = db.batch()
+            batch.update(
+                docRef,
                 mapOf(
-                    "receiptPhotoBase64" to (cleanBase64 ?: FieldValue.delete()),
+                    "hasReceipt" to (cleanBase64 != null),
+                    "receiptPhotoBase64" to FieldValue.delete(),
                     "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+                ),
+            )
+            if (cleanBase64 != null) {
+                batch.set(receiptRef, buildExpenseReceiptMap(uid, expenseId, cleanBase64))
+            } else {
+                batch.delete(receiptRef)
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -434,6 +800,17 @@ class FleetRepository(
             Result.failure(e)
         }
     }
+
+    private fun buildExpenseReceiptMap(
+        uid: String,
+        expenseId: String,
+        photoBase64: String,
+    ): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "expenseId" to expenseId,
+        "photoBase64" to photoBase64,
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
 
     private fun validateExpense(expense: Expense) {
         val cleanTitle = expense.title.trim()
@@ -471,8 +848,7 @@ class FleetRepository(
             "gallons" to expense.gallons?.takeIf { it > 0.0 && it <= 10_000.0 },
             "odometerMiles" to expense.odometerMiles?.takeIf { it in 0L..5_000_000L },
             "stateCode" to expense.stateCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
-            "receiptPhotoBase64" to expense.receiptPhotoBase64?.trim()
-                ?.takeIf { it.isNotEmpty() && it.length <= MAX_RECEIPT_BASE64_LENGTH },
+            "hasReceipt" to expense.hasReceipt,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
@@ -480,8 +856,11 @@ class FleetRepository(
         return raw.filterValues { it != null } as Map<String, Any>
     }
 
-    private fun buildExpenseUpdateMap(expense: Expense): Map<String, Any> {
-        val raw = mapOf<String, Any?>(
+    private fun buildExpenseUpdateMap(
+        expense: Expense,
+        clearLegacyInlineReceipt: Boolean = true,
+    ): Map<String, Any> {
+        val raw = mutableMapOf<String, Any?>(
             "truckId" to expense.truckId.trim().ifBlank { FLEET_GENERAL_TRUCK_ID },
             "truckName" to expense.truckName.trim().ifBlank { FLEET_GENERAL_TRUCK_NAME }.take(80),
             "category" to ExpenseCategory.fromRaw(expense.category).name,
@@ -496,13 +875,15 @@ class FleetRepository(
             "gallons" to expense.gallons?.takeIf { it > 0.0 && it <= 10_000.0 },
             "odometerMiles" to expense.odometerMiles?.takeIf { it in 0L..5_000_000L },
             "stateCode" to expense.stateCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
-            "receiptPhotoBase64" to expense.receiptPhotoBase64?.trim()
-                ?.takeIf { it.isNotEmpty() && it.length <= MAX_RECEIPT_BASE64_LENGTH },
+            "hasReceipt" to expense.hasReceipt,
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         val result = mutableMapOf<String, Any>()
         raw.forEach { (k, v) ->
             result[k] = v ?: FieldValue.delete()
+        }
+        if (clearLegacyInlineReceipt) {
+            result["receiptPhotoBase64"] = FieldValue.delete()
         }
         return result
     }
@@ -722,6 +1103,36 @@ class FleetRepository(
         }
     }
 
+    suspend fun markEarningsPaidBatch(
+        userId: String,
+        earningIds: List<String>,
+    ): Result<Int> {
+        val path = "users/$userId/earnings"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanIds = earningIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            if (cleanIds.isEmpty()) return Result.success(0)
+            val payload = mapOf(
+                "status" to SettlementStatus.PAID.name,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            val ops: List<(WriteBatch) -> Unit> = cleanIds.map { id ->
+                val docRef = earningsRef(uid).document(id)
+                val op: (WriteBatch) -> Unit = { batch ->
+                    batch.update(docRef, payload)
+                }
+                op
+            }
+            commitInBatches(ops)
+            Result.success(cleanIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteEarning(userId: String, earningId: String): Result<Unit> {
         var path = "users/$userId/earnings/$earningId"
         return try {
@@ -828,13 +1239,14 @@ class FleetRepository(
         return try {
             val uid = requireUserId(userId)
             if (items.isEmpty()) return Result.success(0)
-            val batch = db.batch()
-            items.forEach { item ->
+            val ops: List<(WriteBatch) -> Unit> = items.map { item ->
                 validateMaintenanceItem(item)
                 val docRef = maintenanceRef(uid).document()
-                batch.set(docRef, buildMaintenanceCreateMap(uid, item))
+                val payload = buildMaintenanceCreateMap(uid, item)
+                val op: (WriteBatch) -> Unit = { batch -> batch.set(docRef, payload) }
+                op
             }
-            batch.commit().await()
+            commitInBatches(ops)
             Result.success(items.size)
         } catch (e: CancellationException) {
             throw e
@@ -1070,4 +1482,388 @@ class FleetRepository(
         }
         return result
     }
+
+    // --- PROFIT RESERVES, TAX BUCKETS & WEEKLY GOALS MUTATIONS ---
+
+    suspend fun saveFinancialGoal(
+        userId: String,
+        goal: FinancialGoal,
+        documentExists: Boolean? = null,
+    ): Result<Unit> {
+        var path = "users/$userId/financial_goals/$DEFAULT_FINANCIAL_GOAL_DOC_ID"
+        return try {
+            val uid = requireUserId(userId)
+            val validated = sanitizeFinancialGoal(uid, goal)
+            val docRef = financialGoalsRef(uid).document(DEFAULT_FINANCIAL_GOAL_DOC_ID)
+            path = docRef.path
+            val exists = documentExists ?: (goal.createdAt != null)
+            if (exists) {
+                try {
+                    docRef.update(buildFinancialGoalUpdateMap(validated)).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                        docRef.set(buildFinancialGoalCreateMap(uid, validated)).await()
+                    } else {
+                        throw e
+                    }
+                }
+            } else {
+                docRef.set(buildFinancialGoalCreateMap(uid, validated)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateReserveBalances(
+        userId: String,
+        currentGoal: FinancialGoal,
+        taxSavedCents: Long,
+        maintenanceSavedCents: Long,
+        emergencySavedCents: Long,
+        documentExists: Boolean? = null,
+    ): Result<Unit> {
+        var path = "users/$userId/financial_goals/$DEFAULT_FINANCIAL_GOAL_DOC_ID"
+        return try {
+            val uid = requireUserId(userId)
+            val safeTax = taxSavedCents.coerceIn(0L, 500_000_000L)
+            val safeMaint = maintenanceSavedCents.coerceIn(0L, 500_000_000L)
+            val safeEmerg = emergencySavedCents.coerceIn(0L, 500_000_000L)
+            val docRef = financialGoalsRef(uid).document(DEFAULT_FINANCIAL_GOAL_DOC_ID)
+            path = docRef.path
+            val exists = documentExists ?: (currentGoal.createdAt != null)
+            val createPayload = {
+                val created = sanitizeFinancialGoal(
+                    uid,
+                    currentGoal.copy(
+                        taxSavedCents = safeTax,
+                        maintenanceSavedCents = safeMaint,
+                        emergencySavedCents = safeEmerg,
+                    ),
+                )
+                buildFinancialGoalCreateMap(uid, created)
+            }
+            if (exists) {
+                try {
+                    docRef.update(
+                        mapOf(
+                            "taxSavedCents" to safeTax,
+                            "maintenanceSavedCents" to safeMaint,
+                            "emergencySavedCents" to safeEmerg,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                        docRef.set(createPayload()).await()
+                    } else {
+                        throw e
+                    }
+                }
+            } else {
+                docRef.set(createPayload()).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun sanitizeFinancialGoal(uid: String, goal: FinancialGoal): FinancialGoal {
+        val validPresets = setOf(
+            "solo_balanced",
+            "new_truck_shield",
+            "high_mile_growth",
+            "paid_off_max",
+            "custom",
+        )
+        return goal.copy(
+            userId = uid,
+            presetKey = if (goal.presetKey in validPresets) goal.presetKey else "custom",
+            weeklyProfitGoalCents = goal.weeklyProfitGoalCents.coerceIn(10_000L, 50_000_000L),
+            monthlyProfitGoalCents = goal.monthlyProfitGoalCents.coerceIn(10_000L, 200_000_000L),
+            taxReservePercent = goal.taxReservePercent.coerceIn(0.0, 60.0),
+            maintenanceReserveCentsPerMile = goal.maintenanceReserveCentsPerMile.coerceIn(0L, 200L),
+            emergencyReservePercent = goal.emergencyReservePercent.coerceIn(0.0, 50.0),
+            taxGoalCents = goal.taxGoalCents.coerceIn(0L, 500_000_000L),
+            maintenanceGoalCents = goal.maintenanceGoalCents.coerceIn(0L, 500_000_000L),
+            emergencyGoalCents = goal.emergencyGoalCents.coerceIn(0L, 500_000_000L),
+            taxSavedCents = goal.taxSavedCents.coerceIn(0L, 500_000_000L),
+            maintenanceSavedCents = goal.maintenanceSavedCents.coerceIn(0L, 500_000_000L),
+            emergencySavedCents = goal.emergencySavedCents.coerceIn(0L, 500_000_000L),
+        )
+    }
+
+    private fun buildFinancialGoalCreateMap(uid: String, goal: FinancialGoal): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "presetKey" to goal.presetKey,
+        "weeklyProfitGoalCents" to goal.weeklyProfitGoalCents,
+        "monthlyProfitGoalCents" to goal.monthlyProfitGoalCents,
+        "taxReservePercent" to goal.taxReservePercent,
+        "maintenanceReserveCentsPerMile" to goal.maintenanceReserveCentsPerMile,
+        "emergencyReservePercent" to goal.emergencyReservePercent,
+        "taxGoalCents" to goal.taxGoalCents,
+        "maintenanceGoalCents" to goal.maintenanceGoalCents,
+        "emergencyGoalCents" to goal.emergencyGoalCents,
+        "taxSavedCents" to goal.taxSavedCents,
+        "maintenanceSavedCents" to goal.maintenanceSavedCents,
+        "emergencySavedCents" to goal.emergencySavedCents,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    private fun buildFinancialGoalUpdateMap(goal: FinancialGoal): Map<String, Any> = mapOf(
+        "presetKey" to goal.presetKey,
+        "weeklyProfitGoalCents" to goal.weeklyProfitGoalCents,
+        "monthlyProfitGoalCents" to goal.monthlyProfitGoalCents,
+        "taxReservePercent" to goal.taxReservePercent,
+        "maintenanceReserveCentsPerMile" to goal.maintenanceReserveCentsPerMile,
+        "emergencyReservePercent" to goal.emergencyReservePercent,
+        "taxGoalCents" to goal.taxGoalCents,
+        "maintenanceGoalCents" to goal.maintenanceGoalCents,
+        "emergencyGoalCents" to goal.emergencyGoalCents,
+        "taxSavedCents" to goal.taxSavedCents,
+        "maintenanceSavedCents" to goal.maintenanceSavedCents,
+        "emergencySavedCents" to goal.emergencySavedCents,
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
+
+    // --- DOT COMPLIANCE & CAB-CARD VAULT MUTATIONS ---
+
+    suspend fun addComplianceDoc(
+        userId: String,
+        doc: ComplianceDoc,
+        photoBase64: String? = null,
+    ): Result<String> {
+        var path = "users/$userId/compliance_docs"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanPhoto = photoBase64?.trim()?.takeIf { it.isNotEmpty() }
+            validateComplianceDoc(doc, cleanPhoto)
+
+            val docRef = complianceDocsRef(uid).document()
+            path = docRef.path
+            val prepared = doc.copy(hasPhoto = cleanPhoto != null)
+
+            val batch = db.batch()
+            batch.set(docRef, buildComplianceDocCreateMap(uid, prepared))
+            if (cleanPhoto != null) {
+                batch.set(
+                    complianceDocPhotosRef(uid).document(docRef.id),
+                    buildComplianceDocPhotoMap(uid, docRef.id, cleanPhoto),
+                )
+            }
+            batch.commit().await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addComplianceDocsBatch(
+        userId: String,
+        docs: List<ComplianceDoc>,
+    ): Result<Int> {
+        val path = "users/$userId/compliance_docs"
+        return try {
+            val uid = requireUserId(userId)
+            if (docs.isEmpty()) return Result.success(0)
+            val ops: List<(WriteBatch) -> Unit> = docs.map { doc ->
+                val safeDoc = doc.copy(hasPhoto = false)
+                validateComplianceDoc(safeDoc, null)
+                val docRef = complianceDocsRef(uid).document()
+                val payload = buildComplianceDocCreateMap(uid, safeDoc)
+                val op: (WriteBatch) -> Unit = { batch -> batch.set(docRef, payload) }
+                op
+            }
+            commitInBatches(ops)
+            Result.success(docs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateComplianceDoc(
+        userId: String,
+        doc: ComplianceDoc,
+        photoBase64: String? = null,
+        photoModified: Boolean = false,
+    ): Result<Unit> {
+        var path = "users/$userId/compliance_docs/${doc.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(doc.id.isNotBlank()) { "Compliance document ID is required." }
+            val cleanPhoto = photoBase64?.trim()?.takeIf { it.isNotEmpty() }
+            validateComplianceDoc(doc, if (photoModified) cleanPhoto else null)
+
+            val hasPhotoFlag = if (photoModified) cleanPhoto != null else doc.hasPhoto
+            val prepared = doc.copy(hasPhoto = hasPhotoFlag)
+            val docRef = complianceDocsRef(uid).document(doc.id)
+            path = docRef.path
+
+            val batch = db.batch()
+            batch.update(docRef, buildComplianceDocUpdateMap(prepared))
+            if (photoModified) {
+                val photoRef = complianceDocPhotosRef(uid).document(doc.id)
+                if (cleanPhoto != null) {
+                    batch.set(photoRef, buildComplianceDocPhotoMap(uid, doc.id, cleanPhoto))
+                } else {
+                    batch.delete(photoRef)
+                }
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun attachComplianceDocPhoto(
+        userId: String,
+        docId: String,
+        photoBase64: String?,
+    ): Result<Unit> {
+        var path = "users/$userId/compliance_docs/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            require(docId.isNotBlank()) { "Compliance document ID is required." }
+            val cleanPhoto = photoBase64?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanPhoto != null) {
+                require(cleanPhoto.length <= MAX_RECEIPT_BASE64_LENGTH) {
+                    "Document photo is too large to save."
+                }
+            }
+            val docRef = complianceDocsRef(uid).document(docId)
+            val photoRef = complianceDocPhotosRef(uid).document(docId)
+            path = docRef.path
+
+            val batch = db.batch()
+            batch.update(
+                docRef,
+                mapOf(
+                    "hasPhoto" to (cleanPhoto != null),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+            )
+            if (cleanPhoto != null) {
+                batch.set(photoRef, buildComplianceDocPhotoMap(uid, docId, cleanPhoto))
+            } else {
+                batch.delete(photoRef)
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteComplianceDoc(userId: String, docId: String): Result<Unit> {
+        var path = "users/$userId/compliance_docs/$docId"
+        return try {
+            val uid = requireUserId(userId)
+            require(docId.isNotBlank()) { "Compliance document ID is required." }
+            val docRef = complianceDocsRef(uid).document(docId)
+            path = docRef.path
+            val batch = db.batch()
+            batch.delete(docRef)
+            batch.delete(complianceDocPhotosRef(uid).document(docId))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun validateComplianceDoc(doc: ComplianceDoc, photoBase64: String?) {
+        val cleanTitle = doc.title.trim()
+        require(cleanTitle.length in 1..80) { "Document title must be 1 to 80 characters." }
+        require(doc.truckId.isNotBlank()) { "Truck selection is required." }
+        if (doc.issueDateMillis != null) {
+            require(doc.issueDateMillis in 1L..4_102_444_800_000L) { "Invalid issue date." }
+        }
+        if (doc.expirationDateMillis != null) {
+            require(doc.expirationDateMillis in 1L..4_102_444_800_000L) { "Invalid expiration date." }
+        }
+        if (photoBase64 != null) {
+            require(photoBase64.length <= MAX_RECEIPT_BASE64_LENGTH) {
+                "Document photo is too large to save."
+            }
+        }
+    }
+
+    private fun buildComplianceDocCreateMap(uid: String, doc: ComplianceDoc): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "userId" to uid,
+            "truckId" to doc.truckId.trim().ifBlank { FLEET_GENERAL_TRUCK_ID },
+            "truckName" to doc.truckName.trim().ifBlank { FLEET_GENERAL_TRUCK_NAME }.take(80),
+            "category" to ComplianceDocCategory.fromRaw(doc.category).name,
+            "title" to doc.title.trim().take(80),
+            "documentNumber" to doc.documentNumber?.trim()?.takeIf { it.isNotEmpty() }?.take(60),
+            "issuingAuthority" to doc.issuingAuthority?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            "issueDateMillis" to doc.issueDateMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            "expirationDateMillis" to doc.expirationDateMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            "roadsideRequired" to doc.roadsideRequired,
+            "hasPhoto" to doc.hasPhoto,
+            "notes" to doc.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    private fun buildComplianceDocUpdateMap(doc: ComplianceDoc): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "truckId" to doc.truckId.trim().ifBlank { FLEET_GENERAL_TRUCK_ID },
+            "truckName" to doc.truckName.trim().ifBlank { FLEET_GENERAL_TRUCK_NAME }.take(80),
+            "category" to ComplianceDocCategory.fromRaw(doc.category).name,
+            "title" to doc.title.trim().take(80),
+            "documentNumber" to doc.documentNumber?.trim()?.takeIf { it.isNotEmpty() }?.take(60),
+            "issuingAuthority" to doc.issuingAuthority?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            "issueDateMillis" to doc.issueDateMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            "expirationDateMillis" to doc.expirationDateMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            "roadsideRequired" to doc.roadsideRequired,
+            "hasPhoto" to doc.hasPhoto,
+            "notes" to doc.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        val result = mutableMapOf<String, Any>()
+        raw.forEach { (k, v) ->
+            result[k] = v ?: FieldValue.delete()
+        }
+        return result
+    }
+
+    private fun buildComplianceDocPhotoMap(
+        uid: String,
+        docId: String,
+        photoBase64: String,
+    ): Map<String, Any> = mapOf(
+        "userId" to uid,
+        "docId" to docId,
+        "photoBase64" to photoBase64,
+        "updatedAt" to FieldValue.serverTimestamp(),
+    )
 }

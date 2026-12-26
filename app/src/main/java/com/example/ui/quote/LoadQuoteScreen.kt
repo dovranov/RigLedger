@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ai.ParsedEarningDraft
+import com.example.data.CostCalculatorQuoteHandoff
 import com.example.data.EarningCategory
 import com.example.data.LedgerPeriodMode
 import com.example.data.formatCurrency
@@ -172,6 +173,7 @@ fun LoadQuoteScreen(
     onSelectTruckFilter: (String?) -> Unit,
     onAcceptAndLogLoad: (ParsedEarningDraft) -> Unit,
     onShowMessage: (String) -> Unit,
+    externalCostHandoff: CostCalculatorQuoteHandoff? = null,
 ) {
     val context = LocalContext.current
     val profile = data.costPerMileProfile
@@ -222,6 +224,19 @@ fun LoadQuoteScreen(
             maintCpmInput = String.format(Locale.US, "%.2f", profile.maintenanceVariableCpm)
             driverSharePercent = profile.defaultDriverSharePercent
         }
+    }
+
+    // Apply custom Cost-Per-Mile handoff when sent from the Trucking Cost Calculator
+    LaunchedEffect(externalCostHandoff?.timestampMillis) {
+        val handoff = externalCostHandoff ?: return@LaunchedEffect
+        hasManualOverride = true
+        mpgInput = String.format(Locale.US, "%.2f", handoff.mpg)
+        fuelPpgInput = String.format(Locale.US, "%.2f", handoff.fuelPricePerGallon)
+        fixedCpmInput = String.format(Locale.US, "%.2f", handoff.fixedCpm)
+        maintCpmInput = String.format(Locale.US, "%.2f", handoff.variableMaintCpm)
+        driverSharePercent = handoff.driverSharePercent
+        factoringFeePercent = handoff.factoringFeePercent
+        targetProfitPerMile = handoff.targetProfitPerMile
     }
 
     fun resetToLiveProfile() {

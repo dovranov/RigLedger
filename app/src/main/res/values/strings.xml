@@ -106,4 +106,21 @@
     <string name="action_add_maintenance">Add PM / DOT</string>
     <string name="action_log_done">Log Done</string>
     <string name="maintenance_install_pack">Install Solo Owner-Op Pack (6)</string>
+
+    <string name="nav_reserves">Reserves &amp; Goals</string>
+    <string name="action_edit_targets">Edit Targets</string>
+    <string name="action_transfer_recommended">Transfer Recommended</string>
+
+    <string name="nav_brokers_lanes">Brokers &amp; Invoices</string>
+    <string name="action_pdf_invoice">PDF Invoice</string>
+    <string name="action_invoice_profile">Invoice Profile</string>
+
+    <string name="nav_cost_calculator">Cost Calculator</string>
+    <string name="nav_short_calc">Cost Calc</string>
+
+    <string name="nav_cab_card_vault">Cab-Card Vault</string>
+    <string name="action_add_compliance_doc">Add Document</string>
+    <string name="vault_install_starter_pack">Install FMCSA Cab-Card Pack (7)</string>
+    <string name="vault_roadside_mode">Roadside View</string>
+    <string name="vault_share_pdf_packet">PDF Packet</string>
 </resources>

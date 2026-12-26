@@ -24,17 +24,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.BusinessCenter
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.LocalPolice
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -73,6 +80,7 @@ import com.example.ui.theme.DieselEmeraldDark
 import com.example.ui.theme.HighwayAmber
 import com.example.ui.theme.MonoFontFamily
 import com.example.viewmodel.FleetUiData
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,14 +152,41 @@ internal fun NeedsAttentionStrip(
     onOpenExpenses: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenMaintenance: () -> Unit,
+    onOpenBrokers: () -> Unit = {},
+    onOpenCabCardVault: () -> Unit = {},
     onOpenAddTruck: () -> Unit,
 ) {
-    val pendingLoads = data.periodEarnings.filter { it.statusEnum == SettlementStatus.PENDING }
+    val brokerSummary = data.brokerLaneSummary
+    val vault = data.complianceVaultSummary
     val missingReceiptCount = (data.taxReportSummary.deductibleExpenseCount - data.taxReportSummary.receiptCoverageCount)
         .coerceAtLeast(0)
     val missingIftaStates = data.taxReportSummary.iftaUnassignedStateFills
 
     val alerts = buildList {
+        if (vault.expiredCount > 0) {
+            add(
+                AttentionAlertItem(
+                    id = "vault_expired",
+                    title = "${vault.expiredCount} Cab-Card ${if (vault.expiredCount == 1) "Doc" else "Docs"} Expired",
+                    badge = "DOT",
+                    icon = Icons.Rounded.LocalPolice,
+                    accent = CrimsonAlert,
+                    onClick = onOpenCabCardVault,
+                )
+            )
+        }
+        if (brokerSummary.overdueInvoiceCount > 0) {
+            add(
+                AttentionAlertItem(
+                    id = "overdue_invoices",
+                    title = "${brokerSummary.overdueInvoiceCount} Broker ${if (brokerSummary.overdueInvoiceCount == 1) "Invoice" else "Invoices"} Overdue",
+                    badge = formatCompactCurrency(brokerSummary.overdueReceivablesCents),
+                    icon = Icons.Rounded.WarningAmber,
+                    accent = CrimsonAlert,
+                    onClick = onOpenBrokers,
+                )
+            )
+        }
         if (data.overdueMaintenanceCount > 0) {
             add(
                 AttentionAlertItem(
@@ -161,6 +196,18 @@ internal fun NeedsAttentionStrip(
                     icon = Icons.Rounded.VerifiedUser,
                     accent = CrimsonAlert,
                     onClick = onOpenMaintenance,
+                )
+            )
+        }
+        if (vault.expiringSoonCount > 0) {
+            add(
+                AttentionAlertItem(
+                    id = "vault_expiring",
+                    title = "${vault.expiringSoonCount} Cab-Card Expiring",
+                    badge = "≤30d",
+                    icon = Icons.Rounded.FolderShared,
+                    accent = HighwayAmber,
+                    onClick = onOpenCabCardVault,
                 )
             )
         }
@@ -176,6 +223,18 @@ internal fun NeedsAttentionStrip(
                 )
             )
         }
+        if (vault.roadsideMissingPhotoCount > 0) {
+            add(
+                AttentionAlertItem(
+                    id = "vault_missing_photos",
+                    title = "${vault.roadsideMissingPhotoCount} Roadside Need Photo",
+                    badge = "Scan",
+                    icon = Icons.Rounded.CameraAlt,
+                    accent = CatPaymentColor,
+                    onClick = onOpenCabCardVault,
+                )
+            )
+        }
         if (data.unpaidBillsThisMonth.isNotEmpty()) {
             add(
                 AttentionAlertItem(
@@ -188,15 +247,15 @@ internal fun NeedsAttentionStrip(
                 )
             )
         }
-        if (pendingLoads.isNotEmpty()) {
+        if (brokerSummary.pendingInvoiceCount > 0 && brokerSummary.overdueInvoiceCount == 0) {
             add(
                 AttentionAlertItem(
                     id = "pending_loads",
-                    title = "${pendingLoads.size} Unpaid ${if (pendingLoads.size == 1) "Load" else "Loads"}",
-                    badge = formatCompactCurrency(data.pendingEarningsCents),
+                    title = "${brokerSummary.pendingInvoiceCount} Open ${if (brokerSummary.pendingInvoiceCount == 1) "Invoice" else "Invoices"}",
+                    badge = formatCompactCurrency(brokerSummary.totalPendingReceivablesCents),
                     icon = Icons.Rounded.Payments,
                     accent = HighwayAmber,
-                    onClick = onOpenEarnings,
+                    onClick = onOpenBrokers,
                 )
             )
         }
@@ -515,3 +574,461 @@ private fun CircularRingGaugeTile(
         )
     }
 }
+
+@Composable
+internal fun ReservesGoalOverviewCard(
+    data: FleetUiData,
+    onOpenReserves: () -> Unit,
+) {
+    val summary = data.profitReservesSummary
+    val weeklyGoalMet = summary.thisWeekNetProfitCents >= summary.goal.weeklyProfitGoalCents
+    val animatedWeekProgress by animateFloatAsState(
+        targetValue = summary.weeklyGoalProgressFraction.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "overview_weekly_goal_sweep",
+    )
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenReserves)
+            .testTag("overview_reserves_goal_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = "Weekly Goal & Reserves",
+                actionLabel = "Open Vaults",
+                onActionClick = onOpenReserves,
+            )
+
+            // Live Weekly Profit Goal Progress
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Flag,
+                            contentDescription = null,
+                            tint = if (weeklyGoalMet) DieselEmerald else HighwayAmber,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "This Week · Day ${summary.weekDayIndex}/7",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Text(
+                        text = "${formatSignedCurrency(summary.thisWeekNetProfitCents)} / ${formatCompactCurrency(summary.goal.weeklyProfitGoalCents)}",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = if (weeklyGoalMet) DieselEmeraldDark else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                LinearProgressIndicator(
+                    progress = { animatedWeekProgress.coerceAtLeast(0.02f) },
+                    color = if (weeklyGoalMet) DieselEmerald else HighwayAmber,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                )
+            }
+
+            // 3 Live Allocation Pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OverviewReserveStatPill(
+                    label = "Safe Pay",
+                    value = formatCompactCurrency(summary.safeToSpendOwnerPayCents),
+                    accent = if (summary.safeToSpendOwnerPayCents >= 0L) DieselEmeraldDark else CrimsonAlert,
+                    modifier = Modifier.weight(1f),
+                )
+                OverviewReserveStatPill(
+                    label = "Set Aside",
+                    value = formatCompactCurrency(summary.totalRecommendedReserveCents),
+                    accent = HighwayAmber,
+                    modifier = Modifier.weight(1f),
+                )
+                OverviewReserveStatPill(
+                    label = "In Vaults",
+                    value = formatCompactCurrency(summary.totalSavedReservesCents),
+                    accent = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "${summary.nextIrsDeadline.label}: ${summary.nextIrsDeadline.dueDateLabel} (${summary.nextIrsDeadline.daysRemaining}d)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Open Reserves and Goals",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewReserveStatPill(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = MonoFontFamily,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = accent,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun BrokerReceivablesOverviewCard(
+    data: FleetUiData,
+    onOpenBrokers: () -> Unit,
+) {
+    val summary = data.brokerLaneSummary
+    val hasOverdue = summary.overdueInvoiceCount > 0
+    val topLaneLabel = summary.topLane?.laneKey ?: "—"
+    val topBrokerFooter = when {
+        summary.topBroker != null -> {
+            val rpm = summary.topBroker.estimatedNetRpm?.let {
+                String.format(Locale.US, " · Net $%.2f/mi", it)
+            } ?: ""
+            "Top Broker: ${summary.topBroker.brokerName}$rpm"
+        }
+        summary.pendingInvoiceCount > 0 -> {
+            "${summary.pendingInvoiceCount} open broker ${if (summary.pendingInvoiceCount == 1) "invoice" else "invoices"} · Net ${summary.paymentTermsDays}"
+        }
+        else -> "Log loads to track broker aging, PDF invoices & best lanes"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (hasOverdue) 1.5.dp else 1.dp,
+                color = if (hasOverdue) CrimsonAlert.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(20.dp),
+            )
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenBrokers)
+            .testTag("overview_brokers_receivables_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = "Brokers, Invoices & Lanes",
+                actionLabel = "Open A/R",
+                onActionClick = onOpenBrokers,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OverviewReserveStatPill(
+                    label = "Open A/R (${summary.pendingInvoiceCount})",
+                    value = formatCompactCurrency(summary.totalPendingReceivablesCents),
+                    accent = if (summary.pendingInvoiceCount > 0) HighwayAmber else DieselEmeraldDark,
+                    modifier = Modifier.weight(1f),
+                )
+                OverviewReserveStatPill(
+                    label = "Overdue (>${summary.paymentTermsDays}d)",
+                    value = if (hasOverdue) {
+                        formatCompactCurrency(summary.overdueReceivablesCents)
+                    } else {
+                        "None"
+                    },
+                    accent = if (hasOverdue) CrimsonAlert else DieselEmeraldDark,
+                    modifier = Modifier.weight(1f),
+                )
+                OverviewReserveStatPill(
+                    label = "Best Lane",
+                    value = topLaneLabel,
+                    accent = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = if (hasOverdue) Icons.Rounded.WarningAmber else Icons.Rounded.BusinessCenter,
+                        contentDescription = null,
+                        tint = if (hasOverdue) CrimsonAlert else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = if (hasOverdue) {
+                            "${summary.overdueInvoiceCount} past-due ${if (summary.overdueInvoiceCount == 1) "invoice needs" else "invoices need"} follow-up"
+                        } else {
+                            topBrokerFooter
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (hasOverdue) CrimsonAlert else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Open Brokers and Invoices",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ComplianceVaultOverviewCard(
+    data: FleetUiData,
+    onOpenCabCardVault: () -> Unit,
+) {
+    val vault = data.complianceVaultSummary
+    val hasExpired = vault.expiredCount > 0
+    val hasAttention = hasExpired || vault.expiringSoonCount > 0 || vault.roadsideMissingPhotoCount > 0
+    val readinessProgress by animateFloatAsState(
+        targetValue = (vault.readinessScorePercent / 100f).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "overview_vault_readiness",
+    )
+    val readinessColor = when {
+        vault.totalCount == 0 -> MaterialTheme.colorScheme.outline
+        hasExpired -> CrimsonAlert
+        vault.readinessScorePercent >= 90 -> DieselEmerald
+        vault.readinessScorePercent >= 60 -> HighwayAmber
+        else -> CrimsonAlert
+    }
+    val footerText = when {
+        vault.totalCount == 0 -> "1-tap FMCSA 7-doc cab-card starter pack, roadside deck & PDF packet"
+        hasExpired -> "${vault.expiredCount} expired ${if (vault.expiredCount == 1) "document needs" else "documents need"} immediate renewal"
+        vault.roadsideMissingPhotoCount > 0 -> "${vault.roadsideMissingPhotoCount} roadside ${if (vault.roadsideMissingPhotoCount == 1) "doc needs" else "docs need"} a cab-card scan"
+        vault.nextExpiringItem != null -> "Next: ${vault.nextExpiringItem.doc.title} (${vault.nextExpiringItem.statusBadgeText})"
+        else -> "All roadside DOT cab-card credentials verified & inspection-ready"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (hasExpired) 1.5.dp else 1.dp,
+                color = if (hasExpired) CrimsonAlert.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(20.dp),
+            )
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenCabCardVault)
+            .testTag("overview_cab_card_vault_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = "DOT Cab-Card Photo Vault",
+                actionLabel = if (vault.totalCount > 0) "Open Vault" else "Set Up",
+                onActionClick = onOpenCabCardVault,
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalPolice,
+                            contentDescription = null,
+                            tint = readinessColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (vault.totalCount > 0) "Roadside Inspection Readiness" else "FMCSA Cab-Card Folder",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Text(
+                        text = if (vault.totalCount > 0) "${vault.readinessScorePercent}%" else "Empty",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = readinessColor,
+                    )
+                }
+
+                LinearProgressIndicator(
+                    progress = { if (vault.totalCount > 0) readinessProgress.coerceAtLeast(0.03f) else 0f },
+                    color = readinessColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OverviewReserveStatPill(
+                    label = "Roadside Ready",
+                    value = "${vault.roadsideReadyCount}/${vault.roadsideTotalCount}",
+                    accent = if (vault.roadsideTotalCount > 0 && vault.roadsideReadyCount == vault.roadsideTotalCount) {
+                        DieselEmeraldDark
+                    } else if (vault.roadsideTotalCount == 0) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        HighwayAmber
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                OverviewReserveStatPill(
+                    label = "Scans Saved",
+                    value = "${vault.photosAttachedCount}/${vault.totalCount}",
+                    accent = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                OverviewReserveStatPill(
+                    label = "Alerts",
+                    value = if (vault.expiredCount + vault.expiringSoonCount > 0) {
+                        "${vault.expiredCount + vault.expiringSoonCount}"
+                    } else {
+                        "Clear"
+                    },
+                    accent = when {
+                        vault.expiredCount > 0 -> CrimsonAlert
+                        vault.expiringSoonCount > 0 -> HighwayAmber
+                        else -> DieselEmeraldDark
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = if (hasExpired) Icons.Rounded.WarningAmber else Icons.Rounded.FolderShared,
+                        contentDescription = null,
+                        tint = if (hasExpired) CrimsonAlert else if (hasAttention) HighwayAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = footerText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (hasExpired) CrimsonAlert else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Open DOT Cab-Card Photo Vault",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+

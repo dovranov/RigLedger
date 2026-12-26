@@ -100,7 +100,11 @@ fun OverviewScreen(
     onOpenFuelCalculator: () -> Unit = {},
     onOpenReports: () -> Unit = {},
     onOpenLoadQuote: () -> Unit = {},
+    onOpenCostCalculator: () -> Unit = onOpenLoadQuote,
     onOpenMaintenance: () -> Unit = {},
+    onOpenReserves: () -> Unit = {},
+    onOpenBrokers: () -> Unit = {},
+    onOpenCabCardVault: () -> Unit = {},
     onSelectPeriodMode: (LedgerPeriodMode) -> Unit = {},
     isRoadView: Boolean = false,
     onToggleRoadView: (Boolean) -> Unit = {},
@@ -181,6 +185,8 @@ fun OverviewScreen(
                     onOpenExpenses = onOpenAllExpenses,
                     onOpenReports = onOpenReports,
                     onOpenMaintenance = onOpenMaintenance,
+                    onOpenBrokers = onOpenBrokers,
+                    onOpenCabCardVault = onOpenCabCardVault,
                     onOpenAddTruck = onOpenAddTruck,
                 )
             }
@@ -190,6 +196,31 @@ fun OverviewScreen(
                 BreakEvenCpmDashboardCard(
                     profile = data.costPerMileProfile,
                     onOpenLoadQuote = onOpenLoadQuote,
+                    onOpenCostCalculator = onOpenCostCalculator,
+                )
+            }
+
+            // Live Weekly Profit Goal & Reserve Vaults Summary Card
+            item(key = "overview_reserves_goal") {
+                ReservesGoalOverviewCard(
+                    data = data,
+                    onOpenReserves = onOpenReserves,
+                )
+            }
+
+            // Live Broker Invoices, Aging & Top Lane Summary Card
+            item(key = "overview_brokers_receivables") {
+                BrokerReceivablesOverviewCard(
+                    data = data,
+                    onOpenBrokers = onOpenBrokers,
+                )
+            }
+
+            // Live DOT Compliance Cab-Card Document Photo Vault Summary Card
+            item(key = "overview_cab_card_vault") {
+                ComplianceVaultOverviewCard(
+                    data = data,
+                    onOpenCabCardVault = onOpenCabCardVault,
                 )
             }
 

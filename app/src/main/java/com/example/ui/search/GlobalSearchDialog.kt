@@ -31,10 +31,12 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -67,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.ComplianceDoc
+import com.example.data.ComplianceDocUrgency
 import com.example.data.Earning
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
@@ -94,6 +98,7 @@ private enum class SearchScope(val label: String) {
     ALL("All"),
     EXPENSES("Expenses"),
     EARNINGS("Loads"),
+    VAULT("Cab-Card"),
     MAINTENANCE("PM & DOT"),
     BILLS("Bills"),
     FLEET("Fleet"),
@@ -106,6 +111,7 @@ fun GlobalSearchDialog(
     onSelectExpense: (Expense) -> Unit,
     onSelectEarning: (Earning) -> Unit,
     onSelectMaintenance: (MaintenanceItem) -> Unit,
+    onSelectComplianceDoc: (ComplianceDoc) -> Unit = {},
     onSelectBill: (RecurringBill) -> Unit,
     onSelectTruck: (Truck) -> Unit,
     onJumpToTab: (MainTab) -> Unit,
@@ -201,8 +207,28 @@ fun GlobalSearchDialog(
         }
     }
 
-    val totalMatches = matchedExpenses.size + matchedEarnings.size + matchedMaintenance.size +
-        matchedBills.size + matchedTrucks.size
+    val matchedComplianceDocs = remember(data.complianceVaultSummary.statuses, normalizedQuery, scope) {
+        if (normalizedQuery.isEmpty() || (scope != SearchScope.ALL && scope != SearchScope.VAULT)) {
+            emptyList()
+        } else {
+            data.complianceVaultSummary.statuses.filter { status ->
+                val doc = status.doc
+                doc.title.lowercase(Locale.US).contains(normalizedQuery) ||
+                    doc.truckName.lowercase(Locale.US).contains(normalizedQuery) ||
+                    doc.categoryEnum.label.lowercase(Locale.US).contains(normalizedQuery) ||
+                    (doc.documentNumber?.lowercase(Locale.US)?.contains(normalizedQuery) == true) ||
+                    (doc.issuingAuthority?.lowercase(Locale.US)?.contains(normalizedQuery) == true) ||
+                    (doc.notes?.lowercase(Locale.US)?.contains(normalizedQuery) == true) ||
+                    status.urgency.label.lowercase(Locale.US).contains(normalizedQuery) ||
+                    (normalizedQuery == "cab card" && doc.roadsideRequired) ||
+                    (normalizedQuery == "missing photo" && !doc.hasPhoto) ||
+                    (normalizedQuery == "expired" && status.urgency == ComplianceDocUrgency.EXPIRED)
+            }.take(15)
+        }
+    }
+
+    val totalMatches = matchedExpenses.size + matchedEarnings.size + matchedComplianceDocs.size +
+        matchedMaintenance.size + matchedBills.size + matchedTrucks.size
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -367,6 +393,16 @@ fun GlobalSearchDialog(
                                     )
                                     AssistChip(
                                         onClick = {
+                                            scope = SearchScope.VAULT
+                                            query = "missing photo"
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.FolderShared, null, modifier = Modifier.size(16.dp))
+                                        },
+                                        label = { Text("Missing Cab-Card Photos") },
+                                    )
+                                    AssistChip(
+                                        onClick = {
                                             scope = SearchScope.MAINTENANCE
                                             query = "due"
                                         },
@@ -388,8 +424,11 @@ fun GlobalSearchDialog(
                             }
 
                             val tools = listOf(
+                                Triple(MainTab.LOAD_QUOTE, "Trucking Cost Calculator, Load Quote & Fuel MPG", Icons.Rounded.Calculate),
+                                Triple(MainTab.VAULT, "DOT Compliance Cab-Card Document Photo Vault", Icons.Rounded.FolderShared),
+                                Triple(MainTab.BROKERS, "Broker Invoices, Aging Tracker & Lane Profitability", Icons.Rounded.Route),
+                                Triple(MainTab.RESERVES, "Profit Reserves, Tax Buckets & Weekly Goals", Icons.Rounded.Savings),
                                 Triple(MainTab.MAINTENANCE, "Preventive Maintenance & DOT Compliance", Icons.Rounded.VerifiedUser),
-                                Triple(MainTab.LOAD_QUOTE, "Load Quote & Break-Even CPM", Icons.Rounded.Route),
                                 Triple(MainTab.REPORTS, "Tax, IFTA & P&L Reports", Icons.Rounded.Assessment),
                                 Triple(MainTab.FUEL_CALC, "MPG & Fuel Cost Calculator", Icons.Rounded.Calculate),
                                 Triple(MainTab.BILLS, "Monthly Bills & Commitments", Icons.Rounded.CalendarMonth),
@@ -494,6 +533,38 @@ fun GlobalSearchDialog(
                                             onSelectExpense(expense)
                                         },
                                         testTag = "search_result_expense_${expense.id}",
+                                    )
+                                }
+                            }
+
+                            if (matchedComplianceDocs.isNotEmpty()) {
+                                item(key = "sec_vault") {
+                                    SearchSectionTitle("DOT Cab-Card Vault (${matchedComplianceDocs.size})")
+                                }
+                                items(matchedComplianceDocs, key = { "vault_${it.doc.id}" }) { status ->
+                                    val doc = status.doc
+                                    val urgencyColor = when (status.urgency) {
+                                        ComplianceDocUrgency.EXPIRED -> CrimsonAlert
+                                        ComplianceDocUrgency.EXPIRING_SOON -> HighwayAmber
+                                        ComplianceDocUrgency.CURRENT, ComplianceDocUrgency.NO_EXPIRY -> DieselEmeraldDark
+                                    }
+                                    val sub = listOfNotNull(
+                                        doc.truckName,
+                                        doc.documentNumber?.takeIf { it.isNotBlank() }?.let { "#$it" },
+                                        if (doc.hasPhoto) "Scan OK" else "No Photo",
+                                    ).joinToString(" · ")
+                                    SearchResultRow(
+                                        icon = Icons.Rounded.FolderShared,
+                                        accent = urgencyColor,
+                                        title = doc.title,
+                                        subtitle = sub,
+                                        trailingValue = status.statusBadgeText,
+                                        trailingColor = urgencyColor,
+                                        onClick = {
+                                            onDismiss()
+                                            onSelectComplianceDoc(doc)
+                                        },
+                                        testTag = "search_result_vault_${doc.id}",
                                     )
                                 }
                             }

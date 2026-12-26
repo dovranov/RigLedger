@@ -26,18 +26,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -95,6 +98,7 @@ fun EarningsScreen(
     onEarningClick: (Earning) -> Unit,
     onMarkEarningPaid: (Earning) -> Unit,
     onAddEarningClick: () -> Unit,
+    onLoadMoreEarnings: () -> Unit = {},
 ) {
     val filteredCount = data.filteredEarnings.size
     val hasActiveFilters = data.selectedEarningCategories.isNotEmpty() ||
@@ -310,6 +314,37 @@ fun EarningsScreen(
                         onClick = { onEarningClick(earning) },
                         onMarkPaid = { onMarkEarningPaid(earning) },
                     )
+                }
+            }
+
+            if (data.hasMoreEarnings) {
+                item(key = "earnings_load_more") {
+                    OutlinedButton(
+                        onClick = onLoadMoreEarnings,
+                        enabled = !data.isLoadingMoreEarnings,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .testTag("earnings_load_more_button"),
+                    ) {
+                        if (data.isLoadingMoreEarnings) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Loading older loads…")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Load Older Loads")
+                        }
+                    }
                 }
             }
         }

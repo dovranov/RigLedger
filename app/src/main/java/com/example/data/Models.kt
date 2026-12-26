@@ -332,6 +332,7 @@ data class Expense(
     val gallons: Double? = null,
     val odometerMiles: Long? = null,
     val stateCode: String? = null,
+    val hasReceipt: Boolean = false,
     val receiptPhotoBase64: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -343,7 +344,7 @@ data class Expense(
         get() = PaymentMethod.fromRaw(paymentMethod)
 
     val hasReceiptPhoto: Boolean
-        get() = !receiptPhotoBase64.isNullOrBlank()
+        get() = hasReceipt || !receiptPhotoBase64.isNullOrBlank()
 
     val pricePerGallon: Double?
         get() = if (gallons != null && gallons > 0.0 && amountCents > 0L) {
@@ -663,3 +664,51 @@ fun matchesLedgerPeriod(
         LedgerPeriodMode.ALL_TIME -> true
     }
 }
+
+/**
+ * Returns the UTC epoch start millis of the first day of a YYYY-MM month key.
+ */
+fun monthStartMillis(monthKey: String): Long {
+    val (year, month) = parseMonthKeyYearMonth(monthKey)
+        ?: parseMonthKeyYearMonth(currentMonthKey())!!
+    val cal = calendarLocal.get()!!
+    cal.clear()
+    cal.set(Calendar.YEAR, year)
+    cal.set(Calendar.MONTH, month - 1)
+    cal.set(Calendar.DAY_OF_MONTH, 1)
+    cal.set(Calendar.HOUR_OF_DAY, 0)
+    cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+}
+
+/**
+ * Computes the earliest timestamp Firestore needs to stream for the active period,
+ * ensuring the active period (Month/Quarter/YTD), 6-month Overview trend, and current
+ * week profit-reserve tracker are all covered without reading older historical years.
+ * Returns null for ALL_TIME so cursor pagination loads from newest entries backward.
+ */
+fun computeQueryWindowStartMillis(
+    periodMode: LedgerPeriodMode,
+    anchorMonthKey: String,
+): Long? {
+    if (periodMode == LedgerPeriodMode.ALL_TIME) return null
+    val (anchorYear, anchorQuarter) = quarterOfMonthKey(anchorMonthKey)
+    val periodStartKey = when (periodMode) {
+        LedgerPeriodMode.MONTH -> anchorMonthKey
+        LedgerPeriodMode.QUARTER -> {
+            val startMonth = ((anchorQuarter - 1) * 3) + 1
+            String.format(Locale.US, "%04d-%02d", anchorYear, startMonth)
+        }
+        LedgerPeriodMode.YTD -> String.format(Locale.US, "%04d-01", anchorYear)
+        LedgerPeriodMode.ALL_TIME -> return null
+    }
+    val sixMonthStartKey = shiftMonthKey(anchorMonthKey, -5)
+    val periodStart = monthStartMillis(periodStartKey)
+    val trendStart = monthStartMillis(sixMonthStartKey)
+    // Include at least the start of the current month so weekly/current-month reserve pace stays accurate
+    val currentMonthStart = monthStartMillis(currentMonthKey())
+    return minOf(periodStart, trendStart, currentMonthStart)
+}
+

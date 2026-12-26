@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.ReceiptLong
@@ -115,6 +116,7 @@ fun ReportsScreen(
     onSelectTruckFilter: (String?) -> Unit,
     onOpenExpenses: () -> Unit,
     onOpenFuelLog: () -> Unit,
+    onOpenCabCardVault: () -> Unit = {},
     onShowMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -350,6 +352,7 @@ fun ReportsScreen(
                             onExportPdf = { triggerExport(ReportExportType.PDF_SUMMARY) },
                             onExportCsv = { triggerExport(ReportExportType.FULL_ACCOUNTING_CSV) },
                             onExportIftaCsv = { triggerExport(ReportExportType.IFTA_FUEL_CSV) },
+                            onOpenCabCardVault = onOpenCabCardVault,
                             onCopySummary = copyPlainSummary,
                         )
                     }
@@ -1129,8 +1132,10 @@ private fun ExportCenterSection(
     onExportPdf: () -> Unit,
     onExportCsv: () -> Unit,
     onExportIftaCsv: () -> Unit,
+    onOpenCabCardVault: () -> Unit,
     onCopySummary: () -> Unit,
 ) {
+    val vault = data.complianceVaultSummary
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ExportOptionCard(
             icon = Icons.Rounded.PictureAsPdf,
@@ -1143,6 +1148,23 @@ private fun ExportCenterSection(
             enabled = exportingType == null,
             onClick = onExportPdf,
             testTag = "export_center_pdf_button",
+        )
+
+        ExportOptionCard(
+            icon = Icons.Rounded.FolderShared,
+            iconTint = HighwayAmber,
+            title = "DOT Roadside & Cab-Card Packet (PDF)",
+            description = "Multi-page DOT inspection packet with carrier credentials table and full-page embedded photos of your CDL, IRP cab card, IFTA license, insurance COI, and permits.",
+            meta = if (vault.totalCount > 0) {
+                "${vault.readinessScorePercent}% roadside ready · ${vault.photosAttachedCount}/${vault.totalCount} scans saved"
+            } else {
+                "Set up 7 FMCSA cab-card docs in 1 tap"
+            },
+            buttonLabel = "Open Cab-Card Vault",
+            isLoading = false,
+            enabled = true,
+            onClick = onOpenCabCardVault,
+            testTag = "export_center_cab_card_vault_button",
         )
 
         ExportOptionCard(

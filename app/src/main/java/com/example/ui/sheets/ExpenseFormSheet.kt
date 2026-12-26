@@ -108,11 +108,13 @@ fun ExpenseFormSheet(
     trucks: List<Truck>,
     isSaving: Boolean,
     receiptParseState: ReceiptParseState,
+    loadedReceiptBase64: String? = null,
+    isLoadingReceipt: Boolean = false,
     onScanReceiptBitmap: (Bitmap) -> Unit,
     onQuickParseNote: (String) -> Unit,
     onConsumeParseState: () -> Unit,
     onDismiss: () -> Unit,
-    onSave: (Expense, Boolean) -> Unit,
+    onSave: (Expense, Boolean, Boolean) -> Unit,
     onDelete: (String) -> Unit,
 ) {
     val isEdit = existingExpense != null
@@ -175,9 +177,18 @@ fun ExpenseFormSheet(
         mutableStateOf(existingExpense?.odometerMiles?.takeIf { it > 0L }?.toString().orEmpty())
     }
     var stateCode by remember { mutableStateOf(existingExpense?.stateCode.orEmpty()) }
-    var receiptPhotoBase64 by remember { mutableStateOf(existingExpense?.receiptPhotoBase64) }
+    var receiptPhotoBase64 by remember {
+        mutableStateOf(loadedReceiptBase64 ?: existingExpense?.receiptPhotoBase64)
+    }
+    var receiptModified by remember { mutableStateOf(false) }
     var lastCapturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showReceiptViewer by remember { mutableStateOf(false) }
+
+    LaunchedEffect(loadedReceiptBase64) {
+        if (!receiptModified && receiptPhotoBase64.isNullOrBlank() && !loadedReceiptBase64.isNullOrBlank()) {
+            receiptPhotoBase64 = loadedReceiptBase64
+        }
+    }
 
     var validationError by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -194,6 +205,7 @@ fun ExpenseFormSheet(
     val launchCameraCapture = rememberCameraReceiptCapture(
         onCaptured = { bitmap, base64 ->
             receiptPhotoBase64 = base64
+            receiptModified = true
             lastCapturedBitmap = bitmap
             validationError = null
         },
@@ -217,6 +229,7 @@ fun ExpenseFormSheet(
                 if (loaded != null) {
                     lastCapturedBitmap = loaded.first
                     receiptPhotoBase64 = loaded.second
+                    receiptModified = true
                     validationError = null
                     if (shouldScan) {
                         aiAutoFillNotice = null
@@ -358,6 +371,21 @@ fun ExpenseFormSheet(
                             color = MaterialTheme.colorScheme.secondary,
                             fontWeight = FontWeight.SemiBold,
                         )
+                    } else if (isLoadingReceipt) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = "Loading…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 
@@ -443,6 +471,7 @@ fun ExpenseFormSheet(
                                 OutlinedButton(
                                     onClick = {
                                         receiptPhotoBase64 = null
+                                        receiptModified = true
                                         lastCapturedBitmap = null
                                     },
                                     shape = RoundedCornerShape(12.dp),
@@ -1080,9 +1109,11 @@ fun ExpenseFormSheet(
                                 } else {
                                     null
                                 },
+                                hasReceipt = !receiptPhotoBase64.isNullOrBlank() ||
+                                    (!receiptModified && (existingExpense?.hasReceiptPhoto == true)),
                                 receiptPhotoBase64 = receiptPhotoBase64?.takeIf { it.isNotBlank() },
                             )
-                            onSave(model, isEdit)
+                            onSave(model, isEdit, receiptModified || !isEdit)
                         }
                     }
                 },
@@ -1147,6 +1178,7 @@ fun ExpenseFormSheet(
             onRemovePhoto = {
                 showReceiptViewer = false
                 receiptPhotoBase64 = null
+                receiptModified = true
                 lastCapturedBitmap = null
             },
         )

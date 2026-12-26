@@ -26,12 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -126,6 +128,7 @@ fun MaintenanceScreen(
         logToExpenses: Boolean,
         onDone: () -> Unit,
     ) -> Unit,
+    onOpenCabCardVault: () -> Unit = {},
 ) {
     var selectedFilter by remember { mutableStateOf(MaintenanceFilterTab.ALL) }
     var completingStatus by remember { mutableStateOf<MaintenanceStatusItem?>(null) }
@@ -194,6 +197,75 @@ fun MaintenanceScreen(
                     dueSoonCount = data.dueSoonMaintenanceCount,
                     liveOdometerMiles = primaryOdo,
                 )
+            }
+
+            // 1-Tap Cross-Link to DOT Cab-Card Document Photo Vault
+            item(key = "maintenance_vault_link") {
+                val vault = data.complianceVaultSummary
+                val vaultAccent = when {
+                    vault.expiredCount > 0 -> CrimsonAlert
+                    vault.expiringSoonCount > 0 || vault.roadsideMissingPhotoCount > 0 -> HighwayAmber
+                    vault.totalCount > 0 -> DieselEmerald
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .border(1.dp, vaultAccent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onOpenCabCardVault)
+                        .testTag("maintenance_open_cab_card_vault"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(vaultAccent.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderShared,
+                                contentDescription = null,
+                                tint = vaultAccent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "DOT Cab-Card Photo Vault",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (vault.totalCount > 0) {
+                                    "${vault.readinessScorePercent}% roadside ready · ${vault.photosAttachedCount}/${vault.totalCount} scans saved"
+                                } else {
+                                    "Store CDL, IRP cab card, IFTA & COI scans + PDF packet"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open DOT Cab-Card Photo Vault",
+                            tint = vaultAccent,
+                        )
+                    }
+                }
             }
 
             // Fleet Truck Filter Chips

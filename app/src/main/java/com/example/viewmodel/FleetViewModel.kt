@@ -3,6 +3,12 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.BrokerLaneSummary
+import com.example.data.CAB_CARD_DOC_PRESETS
+import com.example.data.CarrierInvoiceProfile
+import com.example.data.ComplianceDoc
+import com.example.data.ComplianceDocPreset
+import com.example.data.ComplianceVaultSummary
 import com.example.data.Earning
 import com.example.data.EarningCategory
 import com.example.data.Expense
@@ -10,37 +16,56 @@ import com.example.data.ExpenseCategory
 import com.example.data.ExpenseSortOrder
 import com.example.data.FLEET_GENERAL_TRUCK_ID
 import com.example.data.FLEET_GENERAL_TRUCK_NAME
+import com.example.data.FinancialGoal
+import com.example.data.FinancialGoalPreset
 import com.example.data.FleetRepository
+import com.example.data.IrsQuarterDeadline
+import com.example.data.LEDGER_PAGE_SIZE
 import com.example.data.LedgerPeriodMode
 import com.example.data.MaintenanceItem
+import com.example.data.MaintenanceKind
 import com.example.data.MaintenancePreset
+import com.example.data.MaintenanceTrackingMode
 import com.example.data.MaintenanceUrgency
 import com.example.data.RecurringBill
+import com.example.data.ReserveBucketType
 import com.example.data.SettlementStatus
 import com.example.data.TRUCKING_MAINTENANCE_PRESETS
 import com.example.data.Truck
+import com.example.data.buildComplianceDocFromPreset
 import com.example.data.buildMaintenanceItemFromPreset
+import com.example.data.computeBrokerLaneSummary
+import com.example.data.computeComplianceVaultSummary
+import com.example.data.computeQueryWindowStartMillis
 import com.example.data.currentMonthKey
+import com.example.data.currentWeekWindowInfo
+import com.example.data.formatCurrency
 import com.example.data.formatDateShort
 import com.example.data.formatNumber
 import com.example.data.formatPeriodLabel
 import com.example.data.formatPeriodSubtitle
 import com.example.data.matchesLedgerPeriod
 import com.example.data.monthKeyFromMillis
+import com.example.data.nextIrsEstimatedTaxDeadline
 import com.example.data.shiftMonthKey
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface UiState<out T> {
@@ -184,6 +209,42 @@ data class MaintenanceStatusItem(
     val secondaryDueText: String?,
 )
 
+data class ReserveBucketSnapshot(
+    val type: ReserveBucketType,
+    val ruleLabel: String,
+    val recommendedPeriodCents: Long,
+    val savedCents: Long,
+    val targetCents: Long,
+    val progressFraction: Float,
+    val helperNote: String,
+)
+
+data class ProfitReservesSummary(
+    val goal: FinancialGoal = FinancialGoal(),
+    val weekRangeLabel: String = "",
+    val weekDayIndex: Int = 1,
+    val thisWeekEarningsCents: Long = 0L,
+    val thisWeekExpensesCents: Long = 0L,
+    val thisWeekNetProfitCents: Long = 0L,
+    val weeklyGoalProgressFraction: Float = 0f,
+    val weeklyRemainingToGoalCents: Long = 0L,
+    val thisMonthNetProfitCents: Long = 0L,
+    val monthlyGoalProgressFraction: Float = 0f,
+    val periodPositiveProfitCents: Long = 0L,
+    val periodMilesForReserve: Long = 0L,
+    val periodActualMaintSpendCents: Long = 0L,
+    val recommendedTaxCents: Long = 0L,
+    val recommendedMaintenanceCents: Long = 0L,
+    val recommendedEmergencyCents: Long = 0L,
+    val totalRecommendedReserveCents: Long = 0L,
+    val safeToSpendOwnerPayCents: Long = 0L,
+    val totalSavedReservesCents: Long = 0L,
+    val totalTargetReservesCents: Long = 0L,
+    val nextIrsDeadline: IrsQuarterDeadline = nextIrsEstimatedTaxDeadline(),
+    val emergencyRunwayWeeks: Double? = null,
+    val buckets: List<ReserveBucketSnapshot> = emptyList(),
+)
+
 data class FleetUiData(
     val trucks: List<Truck>,
     val expenses: List<Expense>,
@@ -264,6 +325,14 @@ data class FleetUiData(
     val overdueMaintenanceCount: Int = 0,
     val dueSoonMaintenanceCount: Int = 0,
     val truckLiveOdometers: Map<String, Long> = emptyMap(),
+    val profitReservesSummary: ProfitReservesSummary = ProfitReservesSummary(),
+    val brokerLaneSummary: BrokerLaneSummary = BrokerLaneSummary(),
+    val complianceDocs: List<ComplianceDoc> = emptyList(),
+    val complianceVaultSummary: ComplianceVaultSummary = ComplianceVaultSummary(),
+    val hasMoreExpenses: Boolean = false,
+    val isLoadingMoreExpenses: Boolean = false,
+    val hasMoreEarnings: Boolean = false,
+    val isLoadingMoreEarnings: Boolean = false,
 ) {
     val selectedCategory: ExpenseCategory?
         get() = selectedCategories.singleOrNull()
@@ -284,6 +353,7 @@ class FleetViewModel(
     private val _selectedEarningCategories = MutableStateFlow<Set<EarningCategory>>(emptySet())
     private val _earningSortOrder = MutableStateFlow(ExpenseSortOrder.NEWEST)
     private val _earningSearchQuery = MutableStateFlow("")
+    private val _invoicePaymentTermsDays = MutableStateFlow(30)
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
@@ -291,9 +361,42 @@ class FleetViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    // Cursor-paginated older ledger pages (loaded on demand without re-reading page 1)
+    private val _olderExpenses = MutableStateFlow<List<Expense>>(emptyList())
+    private val _expensesExhausted = MutableStateFlow(false)
+    private val _isLoadingMoreExpenses = MutableStateFlow(false)
+
+    private val _olderEarnings = MutableStateFlow<List<Earning>>(emptyList())
+    private val _earningsExhausted = MutableStateFlow(false)
+    private val _isLoadingMoreEarnings = MutableStateFlow(false)
+
+    // Lazy-loaded receipt photo cache keyed by expenseId (bounded to MAX_RECEIPT_CACHE_SIZE)
+    private val _receiptCache = MutableStateFlow<Map<String, String>>(emptyMap())
+    val receiptCache: StateFlow<Map<String, String>> = _receiptCache.asStateFlow()
+
+    private val _loadingReceiptIds = MutableStateFlow<Set<String>>(emptySet())
+    val loadingReceiptIds: StateFlow<Set<String>> = _loadingReceiptIds.asStateFlow()
+
+    // Lazy-loaded compliance cab-card document photo cache keyed by docId
+    private val _docPhotoCache = MutableStateFlow<Map<String, String>>(emptyMap())
+    val docPhotoCache: StateFlow<Map<String, String>> = _docPhotoCache.asStateFlow()
+
+    private val _loadingDocPhotoIds = MutableStateFlow<Set<String>>(emptySet())
+    val loadingDocPhotoIds: StateFlow<Set<String>> = _loadingDocPhotoIds.asStateFlow()
+
+    @Volatile
+    private var financialGoalDocExists: Boolean = false
+
+    @Volatile
+    private var activeQueryWindowStartMillis: Long? = null
+
     private val periodFilterFlow = combine(_periodMode, _anchorMonthKey) { mode, anchor ->
         mode to anchor
     }
+
+    private val queryWindowStartFlow = periodFilterFlow
+        .map { (mode, anchor) -> computeQueryWindowStartMillis(mode, anchor) }
+        .distinctUntilChanged()
 
     private val expenseFilterFlow = combine(
         periodFilterFlow,
@@ -321,23 +424,91 @@ class FleetViewModel(
         EarningFilterState(categories, sortOrder, query)
     }
 
-    private val rawDataFlow = combine(
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val windowedExpensesFlow = queryWindowStartFlow.flatMapLatest { windowStart ->
+        activeQueryWindowStartMillis = windowStart
+        _olderExpenses.value = emptyList()
+        _expensesExhausted.value = false
+        repository.observeExpenses(
+            userId = currentUserId,
+            minDateMillis = windowStart,
+            limit = LEDGER_PAGE_SIZE,
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val windowedEarningsFlow = queryWindowStartFlow.flatMapLatest { windowStart ->
+        _olderEarnings.value = emptyList()
+        _earningsExhausted.value = false
+        repository.observeEarnings(
+            userId = currentUserId,
+            minDateMillis = windowStart,
+            limit = LEDGER_PAGE_SIZE,
+        )
+    }
+
+    private val combinedExpensesFlow = combine(
+        windowedExpensesFlow,
+        _olderExpenses,
+        _expensesExhausted,
+        _isLoadingMoreExpenses,
+    ) { livePage, olderPages, exhausted, loadingMore ->
+        val merged = mergeByIdPreservingOrder(livePage, olderPages)
+        val hasMore = !exhausted && livePage.size >= LEDGER_PAGE_SIZE.toInt()
+        PagedListState(items = merged, hasMore = hasMore, isLoadingMore = loadingMore)
+    }
+
+    private val combinedEarningsFlow = combine(
+        windowedEarningsFlow,
+        _olderEarnings,
+        _earningsExhausted,
+        _isLoadingMoreEarnings,
+    ) { livePage, olderPages, exhausted, loadingMore ->
+        val merged = mergeByIdPreservingOrder(livePage, olderPages)
+        val hasMore = !exhausted && livePage.size >= LEDGER_PAGE_SIZE.toInt()
+        PagedListState(items = merged, hasMore = hasMore, isLoadingMore = loadingMore)
+    }
+
+    private val rawCoreFlow = combine(
         repository.observeTrucks(currentUserId),
-        repository.observeExpenses(currentUserId),
+        combinedExpensesFlow,
         repository.observeRecurringBills(currentUserId),
-        repository.observeEarnings(currentUserId),
+        combinedEarningsFlow,
         repository.observeMaintenanceItems(currentUserId),
-    ) { trucks, expenses, bills, earnings, maintenanceItems ->
-        RawFleetData(trucks, expenses, bills, earnings, maintenanceItems)
+    ) { trucks, pagedExpenses, bills, pagedEarnings, maintenanceItems ->
+        RawFleetData(
+            trucks = trucks,
+            expenses = pagedExpenses.items,
+            bills = bills,
+            earnings = pagedEarnings.items,
+            maintenanceItems = maintenanceItems,
+            hasMoreExpenses = pagedExpenses.hasMore,
+            isLoadingMoreExpenses = pagedExpenses.isLoadingMore,
+            hasMoreEarnings = pagedEarnings.hasMore,
+            isLoadingMoreEarnings = pagedEarnings.isLoadingMore,
+        )
+    }
+
+    private val rawDataFlow = combine(
+        rawCoreFlow,
+        repository.observeFinancialGoalState(currentUserId),
+        repository.observeComplianceDocs(currentUserId),
+    ) { core, (goal, exists), complianceDocs ->
+        financialGoalDocExists = exists
+        core.copy(
+            financialGoal = goal,
+            complianceDocs = complianceDocs,
+        )
     }
 
     val uiState: StateFlow<UiState<FleetUiData>> = combine(
         rawDataFlow,
         expenseFilterFlow,
         earningFilterFlow,
-    ) { raw, expFilter, earnFilter ->
+        _invoicePaymentTermsDays,
+    ) { raw, expFilter, earnFilter, paymentTermsDays ->
         val state: UiState<FleetUiData> = UiState.Success(
-            buildFleetUiData(raw, expFilter, earnFilter)
+            buildFleetUiData(raw, expFilter, earnFilter, paymentTermsDays)
         )
         state
     }
@@ -361,6 +532,7 @@ class FleetViewModel(
         raw: RawFleetData,
         expFilter: ExpenseFilterState,
         earnFilter: EarningFilterState,
+        paymentTermsDays: Int,
     ): FleetUiData {
         val trucks = raw.trucks
         val expenses = raw.expenses
@@ -1042,6 +1214,161 @@ class FleetViewModel(
         val overdueMaintenanceCount = maintenanceStatuses.count { it.urgency == MaintenanceUrgency.OVERDUE }
         val dueSoonMaintenanceCount = maintenanceStatuses.count { it.urgency == MaintenanceUrgency.DUE_SOON }
 
+        // Profit Reserves, Tax Buckets & Weekly/Monthly Goals (live from logged loads & expenses)
+        val goal = raw.financialGoal
+        val weekInfo = currentWeekWindowInfo(nowMillis)
+        val thisWeekEarningsCents = earnings
+            .filter { earn ->
+                val matchesTruck = expFilter.truckId == null || earn.truckId == expFilter.truckId
+                matchesTruck && earn.earningDateMillis in weekInfo.startMillis..weekInfo.endMillis
+            }
+            .sumOf { it.driverTakeHomeCents }
+        val thisWeekExpensesCents = expenses
+            .filter { exp ->
+                val matchesTruck = expFilter.truckId == null || exp.truckId == expFilter.truckId
+                matchesTruck && exp.expenseDateMillis in weekInfo.startMillis..weekInfo.endMillis
+            }
+            .sumOf { it.amountCents }
+        val thisWeekNetProfitCents = thisWeekEarningsCents - thisWeekExpensesCents
+        val weeklyGoalProgressFraction = if (goal.weeklyProfitGoalCents > 0L) {
+            (thisWeekNetProfitCents.toFloat() / goal.weeklyProfitGoalCents.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val weeklyRemainingToGoalCents = (goal.weeklyProfitGoalCents - thisWeekNetProfitCents).coerceAtLeast(0L)
+
+        val currentCalMonthKey = currentMonthKey()
+        val thisMonthEarningsCents = earnings
+            .filter { earn ->
+                val matchesTruck = expFilter.truckId == null || earn.truckId == expFilter.truckId
+                matchesTruck && monthKeyFromMillis(earn.earningDateMillis) == currentCalMonthKey
+            }
+            .sumOf { it.driverTakeHomeCents }
+        val thisMonthExpensesCents = expenses
+            .filter { exp ->
+                val matchesTruck = expFilter.truckId == null || exp.truckId == expFilter.truckId
+                matchesTruck && monthKeyFromMillis(exp.expenseDateMillis) == currentCalMonthKey
+            }
+            .sumOf { it.amountCents }
+        val thisMonthNetProfitCents = thisMonthEarningsCents - thisMonthExpensesCents
+        val monthlyGoalProgressFraction = if (goal.monthlyProfitGoalCents > 0L) {
+            (thisMonthNetProfitCents.toFloat() / goal.monthlyProfitGoalCents.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+        val periodPositiveProfitCents = periodNetProfit.coerceAtLeast(0L)
+        val periodMilesForReserve = when {
+            periodLoadedMiles > 0L -> periodLoadedMiles
+            activeFleetTrackedMiles > 0L -> activeFleetTrackedMiles
+            else -> 0L
+        }
+        val periodActualMaintSpendCents = periodExpenses
+            .filter {
+                it.categoryEnum == ExpenseCategory.MAINTENANCE ||
+                    it.categoryEnum == ExpenseCategory.REPAIRS ||
+                    it.categoryEnum == ExpenseCategory.TIRES
+            }
+            .sumOf { it.amountCents }
+
+        val recommendedTaxCents = (periodPositiveProfitCents * (goal.taxReservePercent / 100.0)).roundToLong()
+        val recommendedMaintenanceCents = periodMilesForReserve * goal.maintenanceReserveCentsPerMile
+        val recommendedEmergencyCents = (periodPositiveProfitCents * (goal.emergencyReservePercent / 100.0)).roundToLong()
+        val totalRecommendedReserveCents = recommendedTaxCents + recommendedMaintenanceCents + recommendedEmergencyCents
+        val safeToSpendOwnerPayCents = periodNetProfit - totalRecommendedReserveCents
+        val nextIrsDeadline = nextIrsEstimatedTaxDeadline(nowMillis)
+        val emergencyRunwayWeeks = if (monthlyCommitment > 0L && goal.emergencySavedCents > 0L) {
+            goal.emergencySavedCents.toDouble() / (monthlyCommitment.toDouble() / 4.33)
+        } else {
+            null
+        }
+
+        val reserveBuckets = listOf(
+            ReserveBucketSnapshot(
+                type = ReserveBucketType.TAX,
+                ruleLabel = "${goal.taxReservePercent.toInt()}% of net profit",
+                recommendedPeriodCents = recommendedTaxCents,
+                savedCents = goal.taxSavedCents,
+                targetCents = goal.taxGoalCents,
+                progressFraction = if (goal.taxGoalCents > 0L) {
+                    (goal.taxSavedCents.toFloat() / goal.taxGoalCents.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                },
+                helperNote = "${nextIrsDeadline.label} due ${nextIrsDeadline.dueDateLabel} (${nextIrsDeadline.daysRemaining}d)",
+            ),
+            ReserveBucketSnapshot(
+                type = ReserveBucketType.MAINTENANCE,
+                ruleLabel = "${String.format(java.util.Locale.US, "$%.2f", goal.maintenanceDollarsPerMile)}/mi × ${formatNumber(periodMilesForReserve)} mi",
+                recommendedPeriodCents = recommendedMaintenanceCents,
+                savedCents = goal.maintenanceSavedCents,
+                targetCents = goal.maintenanceGoalCents,
+                progressFraction = if (goal.maintenanceGoalCents > 0L) {
+                    (goal.maintenanceSavedCents.toFloat() / goal.maintenanceGoalCents.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                },
+                helperNote = if (periodActualMaintSpendCents > 0L) {
+                    "Actual PM/repair spend this period: ${formatCurrency(periodActualMaintSpendCents)}"
+                } else if (periodMilesForReserve == 0L) {
+                    "Log loaded miles or fuel odometer to auto-calculate"
+                } else {
+                    "Zero repair spend logged in this period"
+                },
+            ),
+            ReserveBucketSnapshot(
+                type = ReserveBucketType.EMERGENCY,
+                ruleLabel = "${goal.emergencyReservePercent.toInt()}% of net profit",
+                recommendedPeriodCents = recommendedEmergencyCents,
+                savedCents = goal.emergencySavedCents,
+                targetCents = goal.emergencyGoalCents,
+                progressFraction = if (goal.emergencyGoalCents > 0L) {
+                    (goal.emergencySavedCents.toFloat() / goal.emergencyGoalCents.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                },
+                helperNote = if (emergencyRunwayWeeks != null) {
+                    "Covers ~${String.format(java.util.Locale.US, "%.1f", emergencyRunwayWeeks)} wks of fixed bills"
+                } else {
+                    "Build a 4–8 week downtime safety buffer"
+                },
+            ),
+        )
+
+        val profitReservesSummary = ProfitReservesSummary(
+            goal = goal,
+            weekRangeLabel = weekInfo.rangeLabel,
+            weekDayIndex = weekInfo.dayOfWeekIndex,
+            thisWeekEarningsCents = thisWeekEarningsCents,
+            thisWeekExpensesCents = thisWeekExpensesCents,
+            thisWeekNetProfitCents = thisWeekNetProfitCents,
+            weeklyGoalProgressFraction = weeklyGoalProgressFraction,
+            weeklyRemainingToGoalCents = weeklyRemainingToGoalCents,
+            thisMonthNetProfitCents = thisMonthNetProfitCents,
+            monthlyGoalProgressFraction = monthlyGoalProgressFraction,
+            periodPositiveProfitCents = periodPositiveProfitCents,
+            periodMilesForReserve = periodMilesForReserve,
+            periodActualMaintSpendCents = periodActualMaintSpendCents,
+            recommendedTaxCents = recommendedTaxCents,
+            recommendedMaintenanceCents = recommendedMaintenanceCents,
+            recommendedEmergencyCents = recommendedEmergencyCents,
+            totalRecommendedReserveCents = totalRecommendedReserveCents,
+            safeToSpendOwnerPayCents = safeToSpendOwnerPayCents,
+            totalSavedReservesCents = goal.totalSavedReservesCents,
+            totalTargetReservesCents = goal.totalTargetReservesCents,
+            nextIrsDeadline = nextIrsDeadline,
+            emergencyRunwayWeeks = emergencyRunwayWeeks,
+            buckets = reserveBuckets,
+        )
+
+        val brokerLaneSummary = computeBrokerLaneSummary(
+            allEarnings = earnings,
+            periodEarnings = periodEarnings,
+            selectedTruckId = expFilter.truckId,
+            fleetBreakEvenCpm = costPerMileProfile.breakEvenCpm,
+            paymentTermsDays = paymentTermsDays,
+        )
+
         return FleetUiData(
             trucks = trucks,
             expenses = expenses,
@@ -1122,6 +1449,17 @@ class FleetViewModel(
             overdueMaintenanceCount = overdueMaintenanceCount,
             dueSoonMaintenanceCount = dueSoonMaintenanceCount,
             truckLiveOdometers = truckLiveOdometers,
+            profitReservesSummary = profitReservesSummary,
+            brokerLaneSummary = brokerLaneSummary,
+            complianceDocs = raw.complianceDocs,
+            complianceVaultSummary = computeComplianceVaultSummary(
+                docs = raw.complianceDocs,
+                selectedTruckId = expFilter.truckId,
+            ),
+            hasMoreExpenses = raw.hasMoreExpenses,
+            isLoadingMoreExpenses = raw.isLoadingMoreExpenses,
+            hasMoreEarnings = raw.hasMoreEarnings,
+            isLoadingMoreEarnings = raw.isLoadingMoreEarnings,
         )
     }
 
@@ -1231,19 +1569,225 @@ class FleetViewModel(
         _snackbarMessage.value = null
     }
 
+    // --- CURSOR PAGINATION & LAZY RECEIPTS ---
+
+    fun loadMoreExpenses() {
+        val currentData = (uiState.value as? UiState.Success)?.data ?: return
+        if (_isLoadingMoreExpenses.value || !currentData.hasMoreExpenses) return
+        val lastTimestamp = currentData.expenses.minOfOrNull { it.expenseDateMillis } ?: return
+        val minDate = activeQueryWindowStartMillis
+
+        viewModelScope.launch {
+            _isLoadingMoreExpenses.value = true
+            val result = repository.fetchOlderExpensesPage(
+                userId = currentUserId,
+                lastExpenseDateMillis = lastTimestamp,
+                minDateMillis = minDate,
+                pageSize = LEDGER_PAGE_SIZE,
+            )
+            _isLoadingMoreExpenses.value = false
+            result.fold(
+                onSuccess = { nextPage ->
+                    if (nextPage.isNotEmpty()) {
+                        _olderExpenses.update { existing ->
+                            mergeByIdPreservingOrder(existing, nextPage)
+                        }
+                    }
+                    if (nextPage.size < LEDGER_PAGE_SIZE.toInt()) {
+                        _expensesExhausted.value = true
+                    }
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to load older expenses"
+                },
+            )
+        }
+    }
+
+    fun loadMoreEarnings() {
+        val currentData = (uiState.value as? UiState.Success)?.data ?: return
+        if (_isLoadingMoreEarnings.value || !currentData.hasMoreEarnings) return
+        val lastTimestamp = currentData.earnings.minOfOrNull { it.earningDateMillis } ?: return
+        val minDate = activeQueryWindowStartMillis
+
+        viewModelScope.launch {
+            _isLoadingMoreEarnings.value = true
+            val result = repository.fetchOlderEarningsPage(
+                userId = currentUserId,
+                lastEarningDateMillis = lastTimestamp,
+                minDateMillis = minDate,
+                pageSize = LEDGER_PAGE_SIZE,
+            )
+            _isLoadingMoreEarnings.value = false
+            result.fold(
+                onSuccess = { nextPage ->
+                    if (nextPage.isNotEmpty()) {
+                        _olderEarnings.update { existing ->
+                            mergeByIdPreservingOrder(existing, nextPage)
+                        }
+                    }
+                    if (nextPage.size < LEDGER_PAGE_SIZE.toInt()) {
+                        _earningsExhausted.value = true
+                    }
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to load older loads"
+                },
+            )
+        }
+    }
+
+    fun loadExpenseReceipt(expense: Expense) {
+        val expenseId = expense.id
+        if (expenseId.isBlank()) return
+        val inlineBase64 = expense.receiptPhotoBase64?.trim()?.takeIf { it.isNotEmpty() }
+        if (inlineBase64 != null) {
+            cacheReceipt(expenseId, inlineBase64)
+            return
+        }
+        if (!expense.hasReceipt) return
+        if (_receiptCache.value.containsKey(expenseId) || expenseId in _loadingReceiptIds.value) return
+
+        viewModelScope.launch {
+            _loadingReceiptIds.update { it + expenseId }
+            val result = repository.getExpenseReceipt(currentUserId, expenseId)
+            _loadingReceiptIds.update { it - expenseId }
+            result.fold(
+                onSuccess = { base64 ->
+                    if (!base64.isNullOrBlank()) {
+                        cacheReceipt(expenseId, base64)
+                    } else {
+                        _snackbarMessage.value = "Receipt image not found for this expense"
+                    }
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to load receipt photo"
+                },
+            )
+        }
+    }
+
+    private fun cacheReceipt(expenseId: String, base64: String) {
+        _receiptCache.update { current ->
+            val next = LinkedHashMap<String, String>(current)
+            next.remove(expenseId)
+            next[expenseId] = base64
+            while (next.size > MAX_RECEIPT_CACHE_SIZE) {
+                val oldestKey = next.keys.firstOrNull() ?: break
+                next.remove(oldestKey)
+            }
+            next
+        }
+    }
+
+    private fun evictReceipt(expenseId: String) {
+        _receiptCache.update { it - expenseId }
+    }
+
+    fun loadComplianceDocPhoto(doc: ComplianceDoc) {
+        val docId = doc.id
+        if (docId.isBlank() || !doc.hasPhoto) return
+        if (_docPhotoCache.value.containsKey(docId) || docId in _loadingDocPhotoIds.value) return
+
+        viewModelScope.launch {
+            _loadingDocPhotoIds.update { it + docId }
+            val result = repository.getComplianceDocPhoto(currentUserId, docId)
+            _loadingDocPhotoIds.update { it - docId }
+            result.fold(
+                onSuccess = { base64 ->
+                    if (!base64.isNullOrBlank()) {
+                        cacheDocPhoto(docId, base64)
+                    } else {
+                        _snackbarMessage.value = "No photo saved for \"${doc.title}\""
+                    }
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to load document photo"
+                },
+            )
+        }
+    }
+
+    /**
+     * Fetches any uncached document photos for the given compliance docs (used before building
+     * a multi-page DOT Roadside Inspection PDF Packet).
+     */
+    suspend fun fetchComplianceDocPhotosForExport(docs: List<ComplianceDoc>): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        val cached = _docPhotoCache.value
+        for (doc in docs) {
+            if (!doc.hasPhoto || doc.id.isBlank()) continue
+            val existing = cached[doc.id]
+            if (!existing.isNullOrBlank()) {
+                result[doc.id] = existing
+                continue
+            }
+            val fetched = repository.getComplianceDocPhoto(currentUserId, doc.id).getOrNull()
+            if (!fetched.isNullOrBlank()) {
+                cacheDocPhoto(doc.id, fetched)
+                result[doc.id] = fetched
+            }
+        }
+        return result
+    }
+
+    private fun cacheDocPhoto(docId: String, base64: String) {
+        _docPhotoCache.update { current ->
+            val next = LinkedHashMap<String, String>(current)
+            next.remove(docId)
+            next[docId] = base64
+            while (next.size > MAX_DOC_PHOTO_CACHE_SIZE) {
+                val oldestKey = next.keys.firstOrNull() ?: break
+                next.remove(oldestKey)
+            }
+            next
+        }
+    }
+
+    private fun evictDocPhoto(docId: String) {
+        _docPhotoCache.update { it - docId }
+    }
+
     // --- MUTATIONS ---
 
-    fun saveExpense(expense: Expense, isEdit: Boolean, onSuccess: () -> Unit) {
+    fun saveExpense(
+        expense: Expense,
+        isEdit: Boolean,
+        receiptModified: Boolean = true,
+        onSuccess: () -> Unit,
+    ) {
+        val currentData = (uiState.value as? UiState.Success)?.data
+        val currentTruckOdo = currentData?.trucks
+            ?.firstOrNull { it.id == expense.truckId }
+            ?.odometerMiles
+        val cleanReceipt = expense.receiptPhotoBase64?.trim()?.takeIf { it.isNotEmpty() }
+
         viewModelScope.launch {
             _isSaving.value = true
             val result = if (isEdit) {
-                repository.updateExpense(currentUserId, expense)
+                repository.updateExpense(
+                    userId = currentUserId,
+                    expense = expense,
+                    currentTruckOdometer = currentTruckOdo,
+                    receiptUpdated = receiptModified,
+                ).map { expense.id }
             } else {
-                repository.addExpense(currentUserId, expense).map { Unit }
+                repository.addExpense(
+                    userId = currentUserId,
+                    expense = expense,
+                    currentTruckOdometer = currentTruckOdo,
+                )
             }
             _isSaving.value = false
             result.fold(
-                onSuccess = {
+                onSuccess = { savedId ->
+                    if (!isEdit || receiptModified) {
+                        if (cleanReceipt != null) {
+                            cacheReceipt(savedId, cleanReceipt)
+                        } else {
+                            evictReceipt(savedId)
+                        }
+                    }
                     _snackbarMessage.value = if (isEdit) "Expense updated" else "Expense logged"
                     onSuccess()
                 },
@@ -1261,6 +1805,8 @@ class FleetViewModel(
             _isSaving.value = false
             result.fold(
                 onSuccess = {
+                    evictReceipt(expenseId)
+                    _olderExpenses.update { list -> list.filterNot { it.id == expenseId } }
                     _snackbarMessage.value = "Expense deleted"
                     onSuccess()
                 },
@@ -1277,13 +1823,19 @@ class FleetViewModel(
         receiptPhotoBase64: String?,
         onSuccess: () -> Unit = {},
     ) {
+        val cleanBase64 = receiptPhotoBase64?.trim()?.takeIf { it.isNotEmpty() }
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.attachExpenseReceipt(currentUserId, expenseId, receiptPhotoBase64)
+            val result = repository.attachExpenseReceipt(currentUserId, expenseId, cleanBase64)
             _isSaving.value = false
             result.fold(
                 onSuccess = {
-                    _snackbarMessage.value = if (receiptPhotoBase64.isNullOrBlank()) {
+                    if (cleanBase64 != null) {
+                        cacheReceipt(expenseId, cleanBase64)
+                    } else {
+                        evictReceipt(expenseId)
+                    }
+                    _snackbarMessage.value = if (cleanBase64 == null) {
                         "Receipt photo removed"
                     } else {
                         "Receipt photo attached to \"$expenseTitle\""
@@ -1322,6 +1874,13 @@ class FleetViewModel(
         }
     }
 
+    fun updateInvoicePaymentTermsDays(days: Int) {
+        val clamped = days.coerceIn(7, 90)
+        if (_invoicePaymentTermsDays.value != clamped) {
+            _invoicePaymentTermsDays.value = clamped
+        }
+    }
+
     fun markEarningPaid(earningId: String) {
         viewModelScope.launch {
             _isSaving.value = true
@@ -1334,6 +1893,23 @@ class FleetViewModel(
         }
     }
 
+    fun markBrokerPendingPaid(brokerName: String, earningIds: List<String>) {
+        if (earningIds.isEmpty()) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.markEarningsPaidBatch(currentUserId, earningIds)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { count ->
+                    _snackbarMessage.value = "Marked $count ${if (count == 1) "load" else "loads"} from $brokerName as paid"
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to batch mark loads paid"
+                },
+            )
+        }
+    }
+
     fun deleteEarning(earningId: String, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
             _isSaving.value = true
@@ -1341,6 +1917,7 @@ class FleetViewModel(
             _isSaving.value = false
             result.fold(
                 onSuccess = {
+                    _olderEarnings.update { list -> list.filterNot { it.id == earningId } }
                     _snackbarMessage.value = "Earning deleted"
                     onSuccess()
                 },
@@ -1352,10 +1929,39 @@ class FleetViewModel(
     }
 
     fun saveTruck(truck: Truck, isEdit: Boolean, onSuccess: () -> Unit) {
+        val currentData = (uiState.value as? UiState.Success)?.data
+        val previousName = if (isEdit) {
+            currentData?.trucks?.firstOrNull { it.id == truck.id }?.name
+        } else {
+            null
+        }
+        val linkedBillIds = if (isEdit && previousName != null && previousName.trim() != truck.name.trim()) {
+            currentData?.recurringBills?.filter { it.truckId == truck.id }?.map { it.id }.orEmpty()
+        } else {
+            emptyList()
+        }
+        val linkedMaintenanceIds = if (isEdit && previousName != null && previousName.trim() != truck.name.trim()) {
+            currentData?.maintenanceItems?.filter { it.truckId == truck.id }?.map { it.id }.orEmpty()
+        } else {
+            emptyList()
+        }
+        val linkedComplianceDocIds = if (isEdit && previousName != null && previousName.trim() != truck.name.trim()) {
+            currentData?.complianceDocs?.filter { it.truckId == truck.id }?.map { it.id }.orEmpty()
+        } else {
+            emptyList()
+        }
+
         viewModelScope.launch {
             _isSaving.value = true
             val result = if (isEdit) {
-                repository.updateTruck(currentUserId, truck)
+                repository.updateTruck(
+                    userId = currentUserId,
+                    truck = truck,
+                    previousName = previousName,
+                    linkedBillIds = linkedBillIds,
+                    linkedMaintenanceIds = linkedMaintenanceIds,
+                    linkedComplianceDocIds = linkedComplianceDocIds,
+                )
             } else {
                 repository.addTruck(currentUserId, truck).map { Unit }
             }
@@ -1385,9 +1991,26 @@ class FleetViewModel(
     }
 
     fun deleteTruck(truckId: String, onSuccess: () -> Unit = {}) {
+        val currentData = (uiState.value as? UiState.Success)?.data
+        val linkedBillIds = currentData?.recurringBills?.filter { it.truckId == truckId }?.map { it.id }.orEmpty()
+        val linkedMaintenanceIds = currentData?.maintenanceItems
+            ?.filter { it.truckId == truckId }
+            ?.map { it.id }
+            .orEmpty()
+        val linkedComplianceDocIds = currentData?.complianceDocs
+            ?.filter { it.truckId == truckId }
+            ?.map { it.id }
+            .orEmpty()
+
         viewModelScope.launch {
             _isSaving.value = true
-            val result = repository.deleteTruck(currentUserId, truckId)
+            val result = repository.deleteTruck(
+                userId = currentUserId,
+                truckId = truckId,
+                linkedBillIds = linkedBillIds,
+                linkedMaintenanceIds = linkedMaintenanceIds,
+                linkedComplianceDocIds = linkedComplianceDocIds,
+            )
             _isSaving.value = false
             result.fold(
                 onSuccess = {
@@ -1623,12 +2246,404 @@ class FleetViewModel(
         return if (active.size == 1) active.first() else active.firstOrNull()
     }
 
+    fun saveFinancialGoal(goal: FinancialGoal, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.saveFinancialGoal(
+                userId = currentUserId,
+                goal = goal,
+                documentExists = financialGoalDocExists,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    financialGoalDocExists = true
+                    _snackbarMessage.value = "Reserve targets & goals saved"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to save reserve targets"
+                },
+            )
+        }
+    }
+
+    fun applyFinancialGoalPreset(preset: FinancialGoalPreset, currentGoal: FinancialGoal) {
+        val updated = currentGoal.copy(
+            presetKey = preset.key,
+            weeklyProfitGoalCents = preset.weeklyProfitGoalCents,
+            monthlyProfitGoalCents = preset.monthlyProfitGoalCents,
+            taxReservePercent = preset.taxReservePercent,
+            maintenanceReserveCentsPerMile = preset.maintenanceReserveCentsPerMile,
+            emergencyReservePercent = preset.emergencyReservePercent,
+            taxGoalCents = preset.taxGoalCents,
+            maintenanceGoalCents = preset.maintenanceGoalCents,
+            emergencyGoalCents = preset.emergencyGoalCents,
+        )
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.saveFinancialGoal(
+                userId = currentUserId,
+                goal = updated,
+                documentExists = financialGoalDocExists,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    financialGoalDocExists = true
+                    _snackbarMessage.value = "Applied \"${preset.name}\" preset"
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to apply preset"
+                },
+            )
+        }
+    }
+
+    fun adjustReserveBucket(
+        currentGoal: FinancialGoal,
+        bucket: ReserveBucketType,
+        deltaCents: Long,
+        newAbsoluteCents: Long? = null,
+        onSuccess: () -> Unit = {},
+    ) {
+        val nextTax = if (bucket == ReserveBucketType.TAX) {
+            (newAbsoluteCents ?: (currentGoal.taxSavedCents + deltaCents)).coerceIn(0L, 500_000_000L)
+        } else {
+            currentGoal.taxSavedCents
+        }
+        val nextMaint = if (bucket == ReserveBucketType.MAINTENANCE) {
+            (newAbsoluteCents ?: (currentGoal.maintenanceSavedCents + deltaCents)).coerceIn(0L, 500_000_000L)
+        } else {
+            currentGoal.maintenanceSavedCents
+        }
+        val nextEmerg = if (bucket == ReserveBucketType.EMERGENCY) {
+            (newAbsoluteCents ?: (currentGoal.emergencySavedCents + deltaCents)).coerceIn(0L, 500_000_000L)
+        } else {
+            currentGoal.emergencySavedCents
+        }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.updateReserveBalances(
+                userId = currentUserId,
+                currentGoal = currentGoal,
+                taxSavedCents = nextTax,
+                maintenanceSavedCents = nextMaint,
+                emergencySavedCents = nextEmerg,
+                documentExists = financialGoalDocExists,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    financialGoalDocExists = true
+                    _snackbarMessage.value = "${bucket.shortLabel} balance updated"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to update reserve balance"
+                },
+            )
+        }
+    }
+
+    fun transferAllRecommendedReserves(summary: ProfitReservesSummary) {
+        if (summary.totalRecommendedReserveCents <= 0L) {
+            _snackbarMessage.value = "Log profitable loads first to calculate recommended transfers"
+            return
+        }
+        val g = summary.goal
+        val nextTax = (g.taxSavedCents + summary.recommendedTaxCents).coerceIn(0L, 500_000_000L)
+        val nextMaint = (g.maintenanceSavedCents + summary.recommendedMaintenanceCents).coerceIn(0L, 500_000_000L)
+        val nextEmerg = (g.emergencySavedCents + summary.recommendedEmergencyCents).coerceIn(0L, 500_000_000L)
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.updateReserveBalances(
+                userId = currentUserId,
+                currentGoal = g,
+                taxSavedCents = nextTax,
+                maintenanceSavedCents = nextMaint,
+                emergencySavedCents = nextEmerg,
+                documentExists = financialGoalDocExists,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    financialGoalDocExists = true
+                    _snackbarMessage.value = "Transferred ${formatCurrency(summary.totalRecommendedReserveCents)} into reserve vaults"
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to record reserve transfers"
+                },
+            )
+        }
+    }
+
+    // --- DOT COMPLIANCE CAB-CARD VAULT MUTATIONS ---
+
+    fun saveComplianceDoc(
+        doc: ComplianceDoc,
+        photoBase64: String?,
+        isEdit: Boolean,
+        photoModified: Boolean,
+        syncToMaintenance: Boolean = false,
+        onSuccess: () -> Unit = {},
+    ) {
+        val cleanPhoto = photoBase64?.trim()?.takeIf { it.isNotEmpty() }
+        val currentData = (uiState.value as? UiState.Success)?.data
+
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = if (isEdit) {
+                repository.updateComplianceDoc(
+                    userId = currentUserId,
+                    doc = doc,
+                    photoBase64 = cleanPhoto,
+                    photoModified = photoModified,
+                ).map { doc.id }
+            } else {
+                repository.addComplianceDoc(
+                    userId = currentUserId,
+                    doc = doc,
+                    photoBase64 = cleanPhoto,
+                )
+            }
+
+            if (result.isSuccess && syncToMaintenance && doc.expirationDateMillis != null) {
+                syncDocExpiryToMaintenance(doc, currentData?.maintenanceItems.orEmpty())
+            }
+
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { savedId ->
+                    if (!isEdit || photoModified) {
+                        if (cleanPhoto != null) {
+                            cacheDocPhoto(savedId, cleanPhoto)
+                        } else {
+                            evictDocPhoto(savedId)
+                        }
+                    }
+                    _snackbarMessage.value = when {
+                        syncToMaintenance && doc.expirationDateMillis != null ->
+                            if (isEdit) "Document updated & synced to PM/DOT" else "Document saved & synced to PM/DOT"
+                        isEdit -> "Cab-card document updated"
+                        else -> "Cab-card document added to vault"
+                    }
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to save compliance document"
+                },
+            )
+        }
+    }
+
+    private suspend fun syncDocExpiryToMaintenance(
+        doc: ComplianceDoc,
+        existingMaintenance: List<MaintenanceItem>,
+    ) {
+        val expiryMillis = doc.expirationDateMillis ?: return
+        val cat = doc.categoryEnum
+        val kind = cat.linkedMaintenanceKind ?: MaintenanceKind.DOT_COMPLIANCE
+        val normalizedTitle = doc.title.trim().lowercase()
+        val matched = existingMaintenance.firstOrNull { item ->
+            item.truckId == doc.truckId &&
+                item.title.trim().lowercase() == normalizedTitle
+        }
+        if (matched != null) {
+            repository.updateMaintenanceItem(
+                userId = currentUserId,
+                item = matched.copy(
+                    lastServiceDateMillis = doc.issueDateMillis ?: matched.lastServiceDateMillis,
+                    nextDueDateMillis = expiryMillis,
+                    vendor = doc.issuingAuthority ?: matched.vendor,
+                    notes = doc.documentNumber?.let { "Doc #$it" } ?: matched.notes,
+                    active = true,
+                ),
+            )
+        } else {
+            val expenseCat = when (cat) {
+                com.example.data.ComplianceDocCategory.INSURANCE_COI -> ExpenseCategory.INSURANCE
+                com.example.data.ComplianceDocCategory.DOT_INSPECTION -> ExpenseCategory.MAINTENANCE
+                else -> ExpenseCategory.PERMITS_TAXES
+            }
+            val newItem = MaintenanceItem(
+                truckId = doc.truckId,
+                truckName = doc.truckName,
+                title = doc.title.trim().take(80),
+                kind = kind.name,
+                trackingMode = MaintenanceTrackingMode.DATE.name,
+                expenseCategory = expenseCat.name,
+                intervalMonths = (cat.defaultRenewalMonths ?: 12).toLong(),
+                lastServiceDateMillis = doc.issueDateMillis,
+                nextDueDateMillis = expiryMillis,
+                vendor = doc.issuingAuthority,
+                notes = doc.documentNumber?.let { "Linked from Cab-Card Vault · #$it" } ?: "Linked from Cab-Card Vault",
+                active = true,
+            )
+            repository.addMaintenanceItem(currentUserId, newItem)
+        }
+    }
+
+    fun attachComplianceDocPhoto(
+        docId: String,
+        docTitle: String,
+        photoBase64: String?,
+        onSuccess: () -> Unit = {},
+    ) {
+        val cleanPhoto = photoBase64?.trim()?.takeIf { it.isNotEmpty() }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.attachComplianceDocPhoto(currentUserId, docId, cleanPhoto)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    if (cleanPhoto != null) {
+                        cacheDocPhoto(docId, cleanPhoto)
+                    } else {
+                        evictDocPhoto(docId)
+                    }
+                    _snackbarMessage.value = if (cleanPhoto == null) {
+                        "Removed photo from \"$docTitle\""
+                    } else {
+                        "Saved scan to \"$docTitle\""
+                    }
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to attach document photo"
+                },
+            )
+        }
+    }
+
+    fun deleteComplianceDoc(docId: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteComplianceDoc(currentUserId, docId)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    evictDocPhoto(docId)
+                    _snackbarMessage.value = "Document removed from vault"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to delete document"
+                },
+            )
+        }
+    }
+
+    fun installCabCardStarterPack(
+        trucks: List<Truck>,
+        selectedTruckId: String?,
+        carrierProfile: CarrierInvoiceProfile,
+        existingDocs: List<ComplianceDoc>,
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val targetTruck = resolveDefaultMaintenanceTruck(trucks, selectedTruckId)
+            val existingTitles = existingDocs
+                .map { it.title.trim().lowercase() }
+                .toSet()
+
+            val starterDocs = CAB_CARD_DOC_PRESETS
+                .filter { it.starterPack && it.title.trim().lowercase() !in existingTitles }
+                .map { preset ->
+                    buildComplianceDocFromPreset(
+                        preset = preset,
+                        truck = targetTruck,
+                        carrierProfile = carrierProfile,
+                    )
+                }
+
+            if (starterDocs.isEmpty()) {
+                _isSaving.value = false
+                _snackbarMessage.value = "All 7 FMCSA cab-card slots are already in your vault"
+                return@launch
+            }
+
+            val result = repository.addComplianceDocsBatch(currentUserId, starterDocs)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { count ->
+                    _snackbarMessage.value = "Installed $count FMCSA cab-card slots — tap Camera to snap photos"
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to install cab-card pack"
+                },
+            )
+        }
+    }
+
+    fun quickAddCompliancePreset(
+        preset: ComplianceDocPreset,
+        trucks: List<Truck>,
+        selectedTruckId: String?,
+        carrierProfile: CarrierInvoiceProfile,
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val targetTruck = resolveDefaultMaintenanceTruck(trucks, selectedTruckId)
+            val doc = buildComplianceDocFromPreset(
+                preset = preset,
+                truck = targetTruck,
+                carrierProfile = carrierProfile,
+            )
+            val result = repository.addComplianceDoc(currentUserId, doc, photoBase64 = null)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = "Added \"${preset.shortLabel}\" to Cab-Card Vault"
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to add preset"
+                },
+            )
+        }
+    }
+
+    private fun <T> mergeByIdPreservingOrder(primary: List<T>, secondary: List<T>): List<T> {
+        if (secondary.isEmpty()) return primary
+        val seen = HashSet<String>(primary.size + secondary.size)
+        val result = ArrayList<T>(primary.size + secondary.size)
+        for (item in primary) {
+            val id = when (item) {
+                is Expense -> item.id
+                is Earning -> item.id
+                else -> item.hashCode().toString()
+            }
+            if (seen.add(id)) result.add(item)
+        }
+        for (item in secondary) {
+            val id = when (item) {
+                is Expense -> item.id
+                is Earning -> item.id
+                else -> item.hashCode().toString()
+            }
+            if (seen.add(id)) result.add(item)
+        }
+        return result
+    }
+
+    private data class PagedListState<T>(
+        val items: List<T>,
+        val hasMore: Boolean,
+        val isLoadingMore: Boolean,
+    )
+
     private data class RawFleetData(
         val trucks: List<Truck>,
         val expenses: List<Expense>,
         val bills: List<RecurringBill>,
         val earnings: List<Earning>,
         val maintenanceItems: List<MaintenanceItem>,
+        val financialGoal: FinancialGoal = FinancialGoal(),
+        val complianceDocs: List<ComplianceDoc> = emptyList(),
+        val hasMoreExpenses: Boolean = false,
+        val isLoadingMoreExpenses: Boolean = false,
+        val hasMoreEarnings: Boolean = false,
+        val isLoadingMoreEarnings: Boolean = false,
     )
 
     private data class ExpenseFilterState(
@@ -1650,5 +2665,7 @@ class FleetViewModel(
     private companion object {
         const val TAG = "FleetViewModel"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val MAX_RECEIPT_CACHE_SIZE = 30
+        const val MAX_DOC_PHOTO_CACHE_SIZE = 30
     }
 }
