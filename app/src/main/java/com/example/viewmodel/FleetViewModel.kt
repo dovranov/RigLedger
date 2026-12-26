@@ -9,6 +9,8 @@ import com.example.data.CarrierInvoiceProfile
 import com.example.data.ComplianceDoc
 import com.example.data.ComplianceDocPreset
 import com.example.data.ComplianceVaultSummary
+import com.example.data.DriverSettlement
+import com.example.data.DriverSettlementStatus
 import com.example.data.Earning
 import com.example.data.EarningCategory
 import com.example.data.Expense
@@ -329,6 +331,7 @@ data class FleetUiData(
     val brokerLaneSummary: BrokerLaneSummary = BrokerLaneSummary(),
     val complianceDocs: List<ComplianceDoc> = emptyList(),
     val complianceVaultSummary: ComplianceVaultSummary = ComplianceVaultSummary(),
+    val driverSettlements: List<DriverSettlement> = emptyList(),
     val hasMoreExpenses: Boolean = false,
     val isLoadingMoreExpenses: Boolean = false,
     val hasMoreEarnings: Boolean = false,
@@ -493,11 +496,13 @@ class FleetViewModel(
         rawCoreFlow,
         repository.observeFinancialGoalState(currentUserId),
         repository.observeComplianceDocs(currentUserId),
-    ) { core, (goal, exists), complianceDocs ->
+        repository.observeDriverSettlements(currentUserId),
+    ) { core, (goal, exists), complianceDocs, driverSettlements ->
         financialGoalDocExists = exists
         core.copy(
             financialGoal = goal,
             complianceDocs = complianceDocs,
+            driverSettlements = driverSettlements,
         )
     }
 
@@ -1456,6 +1461,7 @@ class FleetViewModel(
                 docs = raw.complianceDocs,
                 selectedTruckId = expFilter.truckId,
             ),
+            driverSettlements = raw.driverSettlements,
             hasMoreExpenses = raw.hasMoreExpenses,
             isLoadingMoreExpenses = raw.isLoadingMoreExpenses,
             hasMoreEarnings = raw.hasMoreEarnings,
@@ -1950,6 +1956,11 @@ class FleetViewModel(
         } else {
             emptyList()
         }
+        val linkedSettlementIds = if (isEdit && previousName != null && previousName.trim() != truck.name.trim()) {
+            currentData?.driverSettlements?.filter { it.truckId == truck.id }?.map { it.id }.orEmpty()
+        } else {
+            emptyList()
+        }
 
         viewModelScope.launch {
             _isSaving.value = true
@@ -1961,6 +1972,7 @@ class FleetViewModel(
                     linkedBillIds = linkedBillIds,
                     linkedMaintenanceIds = linkedMaintenanceIds,
                     linkedComplianceDocIds = linkedComplianceDocIds,
+                    linkedSettlementIds = linkedSettlementIds,
                 )
             } else {
                 repository.addTruck(currentUserId, truck).map { Unit }
@@ -2001,6 +2013,10 @@ class FleetViewModel(
             ?.filter { it.truckId == truckId }
             ?.map { it.id }
             .orEmpty()
+        val linkedSettlementIds = currentData?.driverSettlements
+            ?.filter { it.truckId == truckId }
+            ?.map { it.id }
+            .orEmpty()
 
         viewModelScope.launch {
             _isSaving.value = true
@@ -2010,6 +2026,7 @@ class FleetViewModel(
                 linkedBillIds = linkedBillIds,
                 linkedMaintenanceIds = linkedMaintenanceIds,
                 linkedComplianceDocIds = linkedComplianceDocIds,
+                linkedSettlementIds = linkedSettlementIds,
             )
             _isSaving.value = false
             result.fold(
@@ -2603,6 +2620,83 @@ class FleetViewModel(
         }
     }
 
+    // --- WEEKLY DRIVER SETTLEMENTS MUTATIONS ---
+
+    fun saveDriverSettlement(
+        settlement: DriverSettlement,
+        isEdit: Boolean,
+        onSuccess: (String) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = if (isEdit) {
+                repository.updateDriverSettlement(currentUserId, settlement).map { settlement.id }
+            } else {
+                repository.addDriverSettlement(currentUserId, settlement)
+            }
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { savedId ->
+                    _snackbarMessage.value = if (isEdit) {
+                        "Settlement ${settlement.settlementNumber} updated"
+                    } else {
+                        "Settlement ${settlement.settlementNumber} saved"
+                    }
+                    onSuccess(savedId)
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to save driver settlement"
+                },
+            )
+        }
+    }
+
+    fun toggleDriverSettlementStatus(settlement: DriverSettlement) {
+        val nextStatus = if (settlement.statusEnum == DriverSettlementStatus.PAID) {
+            DriverSettlementStatus.DRAFT
+        } else {
+            DriverSettlementStatus.PAID
+        }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.updateDriverSettlementStatus(
+                userId = currentUserId,
+                settlementId = settlement.id,
+                status = nextStatus,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = if (nextStatus == DriverSettlementStatus.PAID) {
+                        "Marked ${settlement.settlementNumber} as Paid"
+                    } else {
+                        "Moved ${settlement.settlementNumber} back to Draft"
+                    }
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to update settlement status"
+                },
+            )
+        }
+    }
+
+    fun deleteDriverSettlement(settlementId: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteDriverSettlement(currentUserId, settlementId)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = "Driver settlement deleted"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to delete driver settlement"
+                },
+            )
+        }
+    }
+
     private fun <T> mergeByIdPreservingOrder(primary: List<T>, secondary: List<T>): List<T> {
         if (secondary.isEmpty()) return primary
         val seen = HashSet<String>(primary.size + secondary.size)
@@ -2640,6 +2734,7 @@ class FleetViewModel(
         val maintenanceItems: List<MaintenanceItem>,
         val financialGoal: FinancialGoal = FinancialGoal(),
         val complianceDocs: List<ComplianceDoc> = emptyList(),
+        val driverSettlements: List<DriverSettlement> = emptyList(),
         val hasMoreExpenses: Boolean = false,
         val isLoadingMoreExpenses: Boolean = false,
         val hasMoreEarnings: Boolean = false,

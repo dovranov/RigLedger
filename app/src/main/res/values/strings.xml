@@ -123,4 +123,12 @@
     <string name="vault_install_starter_pack">Install FMCSA Cab-Card Pack (7)</string>
     <string name="vault_roadside_mode">Roadside View</string>
     <string name="vault_share_pdf_packet">PDF Packet</string>
+
+    <string name="nav_driver_settlements">Driver Settlements</string>
+    <string name="settlement_tab_builder">Pay Stub Builder</string>
+    <string name="settlement_tab_history">Saved Stubs</string>
+    <string name="settlement_save_button">Save Stub</string>
+    <string name="settlement_update_button">Update Stub</string>
+    <string name="settlement_pdf_button">PDF Stub</string>
+    <string name="settlement_ai_audit_button">AI Audit</string>
 </resources>

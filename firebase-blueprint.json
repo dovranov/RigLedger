@@ -759,6 +759,173 @@
         "photoBase64",
         "updatedAt"
       ]
+    },
+    "DriverSettlement": {
+      "title": "DriverSettlement",
+      "description": "A weekly driver settlement and pay stub record linked to a fleet truck with pay structure, earnings, deductions, and net payout.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "truckId": {
+          "type": "string",
+          "description": "Associated truck document ID or FLEET_GENERAL."
+        },
+        "truckName": {
+          "type": "string",
+          "description": "Denormalized truck name for display."
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Driver or leased operator full name (1-80 chars)."
+        },
+        "settlementNumber": {
+          "type": "string",
+          "description": "Unique weekly settlement or pay stub reference number (1-32 chars)."
+        },
+        "payPeriodStartMillis": {
+          "type": "integer",
+          "description": "Start of weekly pay period as UTC epoch milliseconds."
+        },
+        "payPeriodEndMillis": {
+          "type": "integer",
+          "description": "End of weekly pay period as UTC epoch milliseconds."
+        },
+        "payStructure": {
+          "type": "string",
+          "enum": [
+            "PERCENT_OF_GROSS",
+            "CENTS_PER_MILE",
+            "FLAT_WEEKLY"
+          ],
+          "description": "Driver pay calculation method."
+        },
+        "grossRevenueCents": {
+          "type": "integer",
+          "description": "Gross truck revenue for the week in US cents."
+        },
+        "driverPercent": {
+          "type": "number",
+          "description": "Driver percentage split of gross revenue (0-100)."
+        },
+        "loadedMiles": {
+          "type": "integer",
+          "description": "Total paid/loaded miles for the week."
+        },
+        "ratePerMileCents": {
+          "type": "integer",
+          "description": "Driver pay rate per mile in US cents (e.g., 65 = $0.65/mi)."
+        },
+        "flatPayCents": {
+          "type": "integer",
+          "description": "Flat weekly salary or base pay in US cents."
+        },
+        "bonusAccessorialCents": {
+          "type": "integer",
+          "description": "Detention, layover, extra stops, or safety bonus in US cents."
+        },
+        "reimbursementCents": {
+          "type": "integer",
+          "description": "Driver out-of-pocket reimbursements (lumper, scales, tolls) in US cents."
+        },
+        "fuelAdvanceCents": {
+          "type": "integer",
+          "description": "Fuel card or cash advance deduction in US cents."
+        },
+        "escrowDeductionCents": {
+          "type": "integer",
+          "description": "Maintenance or security escrow withholding in US cents."
+        },
+        "insuranceDeductionCents": {
+          "type": "integer",
+          "description": "Occ/acc, bobtail, or physical damage insurance deduction in US cents."
+        },
+        "otherDeductionCents": {
+          "type": "integer",
+          "description": "Other itemized weekly deductions in US cents."
+        },
+        "otherDeductionNote": {
+          "type": "string",
+          "description": "Optional description of other weekly deductions (max 120 chars)."
+        },
+        "basePayCents": {
+          "type": "integer",
+          "description": "Computed base pay before bonuses, reimbursements, and deductions."
+        },
+        "totalDeductionsCents": {
+          "type": "integer",
+          "description": "Sum of all weekly deductions in US cents."
+        },
+        "netPayCents": {
+          "type": "integer",
+          "description": "Final net settlement payout to the driver in US cents."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "DRAFT",
+            "PAID"
+          ],
+          "description": "Settlement disbursement status."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": [
+            "FUEL_CARD",
+            "CREDIT_CARD",
+            "DEBIT_CARD",
+            "BANK_ACH",
+            "CASH",
+            "CHECK",
+            "OTHER"
+          ],
+          "description": "Payout method for the settlement."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional settlement or pay stub notes (max 400 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "truckId",
+        "truckName",
+        "driverName",
+        "settlementNumber",
+        "payPeriodStartMillis",
+        "payPeriodEndMillis",
+        "payStructure",
+        "grossRevenueCents",
+        "driverPercent",
+        "loadedMiles",
+        "ratePerMileCents",
+        "flatPayCents",
+        "bonusAccessorialCents",
+        "reimbursementCents",
+        "fuelAdvanceCents",
+        "escrowDeductionCents",
+        "insuranceDeductionCents",
+        "otherDeductionCents",
+        "basePayCents",
+        "totalDeductionsCents",
+        "netPayCents",
+        "status",
+        "paymentMethod",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -815,6 +982,12 @@
         "$ref": "#/entities/ComplianceDocPhoto"
       },
       "description": "User-scoped lazy-loaded cab-card document photos keyed by ComplianceDoc ID (single-doc get only, never bulk-listed)."
+    },
+    "/users/{userId}/driver_settlements/{settlementId}": {
+      "schema": {
+        "$ref": "#/entities/DriverSettlement"
+      },
+      "description": "User-scoped weekly driver settlements and pay stubs."
     }
   }
 }

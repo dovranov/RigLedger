@@ -2,9 +2,13 @@ package com.example.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.DriverPayStructure
+import com.example.data.DriverSettlement
 import com.example.data.EarningCategory
 import com.example.data.ExpenseCategory
 import com.example.data.PaymentMethod
+import com.example.data.Truck
+import com.example.data.computeDriverSettlementMath
 import com.example.data.formatCurrency
 import com.example.data.formatDateShort
 import com.example.data.formatMonthLabel
@@ -238,12 +242,50 @@ class FleetAiService {
         }
     }
 
+    private val settlementAuditSchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "verdictLabel" to Schema.string(
+                    description = "Short 2-4 word status badge (e.g., 'Balanced Payout', 'High Deduction Load', 'Strong Driver Rate', 'Needs Audit Review')."
+                ),
+                "healthScore" to Schema.integer(
+                    description = "Overall settlement fairness & sustainability score from 1 to 100."
+                ),
+                "headlineSummary" to Schema.string(
+                    description = "Concise 2-sentence numbers-first assessment covering net pay, effective rate per mile, and carrier margin."
+                ),
+                "rateCoachingTips" to Schema.array(
+                    items = Schema.string(description = "Actionable, specific rate or pay-structure coaching tip."),
+                    description = "2 to 4 concrete coaching tips referencing the actual gross, split/CPM, truck fixed cost, or market benchmarks."
+                ),
+                "auditRedFlags" to Schema.array(
+                    items = Schema.string(description = "Specific payroll, 1099/W-2, deduction, or FMCSA 49 CFR 376.12 Truth-in-Leasing audit check."),
+                    description = "1 to 4 practical audit checks or red flags (e.g., deduction documentation, escrow transparency, fuel advance ratio, negative net pay)."
+                ),
+                "suggestedAction" to Schema.string(
+                    description = "Single highest-impact next step the owner-operator or fleet manager should take before issuing this settlement."
+                ),
+            ),
+        )
+    }
+
     private val smartSearchSystemInstruction: Content by lazy {
         content {
             text(
                 "You are a semantic search and similarity matching engine for a commercial trucking ledger (Truck Ledger). " +
                     "Match records by meaning, trucking synonyms, equipment/maintenance concepts, lanes/states, broker names, and financial intent — not just exact keywords. " +
                     "ONLY return recordId values that appear verbatim in the user's catalog. Rank highest relevance first."
+            )
+        }
+    }
+
+    private val settlementAuditSystemInstruction: Content by lazy {
+        content {
+            text(
+                "You are a veteran commercial trucking payroll advisor, fleet profitability coach, and FMCSA Truth-in-Leasing (49 CFR 376.12) settlement auditor for Truck Ledger. " +
+                    "Evaluate weekly driver settlements with exact numbers: check whether the driver's effective $/mile, percentage split, or flat pay is competitive and sustainable against truck fixed costs and carrier margin. " +
+                    "Flag high deduction ratios, missing deduction notes, fuel advances, escrow transparency, and 1099 vs W-2 documentation best practices. " +
+                    "Be concise, practical, road-ready, and never fabricate figures not provided."
             )
         }
     }
@@ -308,6 +350,14 @@ class FleetAiService {
 
     private val fallbackSmartSearchModel by lazy {
         createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, smartSearchSchema, smartSearchSystemInstruction)
+    }
+
+    private val primarySettlementAuditModel by lazy {
+        createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, settlementAuditSchema, settlementAuditSystemInstruction)
+    }
+
+    private val fallbackSettlementAuditModel by lazy {
+        createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, settlementAuditSchema, settlementAuditSystemInstruction)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -407,6 +457,85 @@ class FleetAiService {
         }
         val jsonString = streamStructuredJson(primarySmartSearchModel, fallbackSmartSearchModel, prompt)
         return parseSmartSearchJson(cleanQuery, jsonString, fleetData)
+    }
+
+    /**
+     * Audits a weekly driver settlement with Gemini AI Logic, returning structured rate coaching
+     * and payroll / Truth-in-Leasing audit tips grounded in the selected truck and fleet context.
+     */
+    suspend fun auditDriverSettlement(
+        settlement: DriverSettlement,
+        truck: Truck?,
+        fleetContextSummary: String,
+    ): SettlementAiAuditResult {
+        val math = computeDriverSettlementMath(
+            payStructure = settlement.payStructureEnum,
+            grossRevenueCents = settlement.grossRevenueCents,
+            driverPercent = settlement.driverPercent,
+            loadedMiles = settlement.loadedMiles,
+            ratePerMileCents = settlement.ratePerMileCents,
+            flatPayCents = settlement.flatPayCents,
+            bonusAccessorialCents = settlement.bonusAccessorialCents,
+            reimbursementCents = settlement.reimbursementCents,
+            fuelAdvanceCents = settlement.fuelAdvanceCents,
+            escrowDeductionCents = settlement.escrowDeductionCents,
+            insuranceDeductionCents = settlement.insuranceDeductionCents,
+            otherDeductionCents = settlement.otherDeductionCents,
+        )
+
+        val payTerms = when (settlement.payStructureEnum) {
+            DriverPayStructure.PERCENT_OF_GROSS ->
+                "${formatPercent(settlement.driverPercent)} of ${formatCurrency(settlement.grossRevenueCents)} gross"
+            DriverPayStructure.CENTS_PER_MILE ->
+                "${formatCurrency(settlement.ratePerMileCents)}/mi x ${formatNumber(settlement.loadedMiles)} loaded miles"
+            DriverPayStructure.FLAT_WEEKLY ->
+                "Flat weekly base ${formatCurrency(settlement.flatPayCents)}"
+        }
+
+        val truckLine = if (truck != null) {
+            val weeklyFixed = (truck.monthlyPaymentCents + truck.monthlyInsuranceCents) / 4L
+            "Linked Truck: ${truck.name} (${truck.specLine}) | Odometer ${formatNumber(truck.odometerMiles)} mi | " +
+                "Monthly note ${formatCurrency(truck.monthlyPaymentCents)} + ins ${formatCurrency(truck.monthlyInsuranceCents)} (~${formatCurrency(weeklyFixed)}/wk fixed)"
+        } else {
+            "Linked Truck: ${settlement.truckName}"
+        }
+
+        val promptText = buildString {
+            appendLine("Audit this weekly driver settlement and provide rate coaching + compliance/payroll audit tips:")
+            appendLine("Driver: ${settlement.driverName.ifBlank { "Driver" }} | Settlement #: ${settlement.settlementNumber.ifBlank { "Draft" }} | Period: ${settlement.periodRangeLabel}")
+            appendLine(truckLine)
+            appendLine("Pay Structure: ${settlement.payStructureEnum.label} ($payTerms)")
+            appendLine("Truck Gross Revenue: ${formatCurrency(settlement.grossRevenueCents)} | Loaded Miles: ${formatNumber(settlement.loadedMiles)}")
+            appendLine("Base Pay: ${formatCurrency(math.basePayCents)} | Bonus/Detention: ${formatCurrency(settlement.bonusAccessorialCents)} | Reimbursements: ${formatCurrency(settlement.reimbursementCents)}")
+            appendLine("Gross Driver Pay: ${formatCurrency(math.grossPayBeforeDeductionsCents)}")
+            appendLine(
+                "Deductions Total: ${formatCurrency(math.totalDeductionsCents)} (" +
+                    "Fuel/Cash Advances: ${formatCurrency(settlement.fuelAdvanceCents)}, " +
+                    "Escrow: ${formatCurrency(settlement.escrowDeductionCents)}, " +
+                    "Insurance/Occ-Acc: ${formatCurrency(settlement.insuranceDeductionCents)}, " +
+                    "Other: ${formatCurrency(settlement.otherDeductionCents)}" +
+                    (settlement.otherDeductionNote?.takeIf { it.isNotBlank() }?.let { " [$it]" }.orEmpty()) +
+                    ")"
+            )
+            appendLine("NET DRIVER PAYOUT: ${formatCurrency(math.netPayCents)} | Method: ${settlement.paymentMethodEnum.label} | Status: ${settlement.statusEnum.label}")
+            math.effectiveNetPerMile?.let { appendLine("Driver Effective Net $/mi: ${String.format(Locale.US, "$%.2f/mi", it)}") }
+            math.effectiveGrossPerMile?.let { appendLine("Truck Gross $/mi: ${String.format(Locale.US, "$%.2f/mi", it)}") }
+            math.deductionPercentOfPay?.let { appendLine("Deductions % of Gross Pay: ${String.format(Locale.US, "%.1f%%", it)}") }
+            math.carrierRetainedCents?.let { retained ->
+                val marginPct = math.carrierMarginPercent?.let { String.format(Locale.US, " (%.1f%% of gross)", it) }.orEmpty()
+                appendLine("Carrier Retained Before Truck Expenses: ${formatCurrency(retained)}$marginPct")
+            }
+            settlement.notes?.takeIf { it.isNotBlank() }?.let { appendLine("Settlement Notes: $it") }
+            if (fleetContextSummary.isNotBlank()) {
+                appendLine()
+                appendLine("Fleet Ledger Context:")
+                appendLine(fleetContextSummary)
+            }
+        }
+
+        val prompt = content { text(promptText) }
+        val jsonString = streamStructuredJson(primarySettlementAuditModel, fallbackSettlementAuditModel, prompt)
+        return parseSettlementAuditJson(jsonString)
     }
 
     /**
@@ -673,6 +802,44 @@ class FleetAiService {
         }.sortedByDescending { it.relevanceScore }.take(12)
 
         return SmartSearchResult(query = query, summaryInsight = summary, matches = matches)
+    }
+
+    private fun parseSettlementAuditJson(jsonString: String): SettlementAiAuditResult {
+        val json = JSONObject(jsonString)
+        val verdict = json.optString("verdictLabel", "").trim().ifEmpty { "Settlement Reviewed" }.take(40)
+        val score = json.optInt("healthScore", 75).coerceIn(1, 100)
+        val headline = json.optString("headlineSummary", "").trim().ifEmpty {
+            "Review effective rate per mile, carrier retained margin, and itemized deductions before finalizing payout."
+        }
+        val tipsArr = json.optJSONArray("rateCoachingTips")
+        val tips = buildList {
+            if (tipsArr != null) {
+                for (i in 0 until tipsArr.length()) {
+                    val item = tipsArr.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }
+        }.take(4)
+        val flagsArr = json.optJSONArray("auditRedFlags")
+        val flags = buildList {
+            if (flagsArr != null) {
+                for (i in 0 until flagsArr.length()) {
+                    val item = flagsArr.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }
+        }.take(4)
+        val action = json.optString("suggestedAction", "").trim().ifEmpty {
+            "Verify every deduction matches your written driver agreement and share the itemized PDF pay stub."
+        }
+        return SettlementAiAuditResult(
+            verdictLabel = verdict,
+            healthScore = score,
+            headlineSummary = headline,
+            rateCoachingTips = tips,
+            auditRedFlags = flags,
+            suggestedAction = action,
+        )
     }
 
     private fun JSONObject.optNullableString(key: String): String? {

@@ -460,9 +460,13 @@ fun ComplianceDocFormSheet(
                         }
                         OutlinedButton(
                             onClick = {
-                                pickGalleryLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                try {
+                                    pickGalleryLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                } catch (_: Exception) {
+                                    photoError = "No photo picker is available on this device."
+                                }
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier

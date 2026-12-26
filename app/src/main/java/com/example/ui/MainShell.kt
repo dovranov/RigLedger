@@ -109,8 +109,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.compose.material.icons.outlined.BusinessCenter
 import androidx.compose.material.icons.outlined.FolderShared
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.rounded.BusinessCenter
 import androidx.compose.material.icons.rounded.FolderShared
+import androidx.compose.material.icons.rounded.Payments
 import com.example.R
 import com.example.ai.AiChatRole
 import com.example.ai.AiHubTab
@@ -118,6 +120,7 @@ import com.example.auth.signOutUser
 import com.example.data.CarrierInvoiceProfile
 import com.example.data.ComplianceDoc
 import com.example.data.CompliancePacketExporter
+import com.example.data.DriverSettlementExporter
 import com.example.data.Earning
 import com.example.data.EarningCategory
 import com.example.data.Expense
@@ -157,6 +160,7 @@ import com.example.ui.sheets.ExpenseFormSheet
 import com.example.ui.sheets.MaintenanceFormSheet
 import com.example.ui.sheets.ReserveGoalsSheet
 import com.example.ui.sheets.TruckFormSheet
+import com.example.ui.settlements.DriverSettlementScreen
 import com.example.ui.vault.CabCardVaultScreen
 import com.example.viewmodel.FleetAiViewModel
 import com.example.viewmodel.FleetViewModel
@@ -179,6 +183,7 @@ enum class MainTab(
     EXPENSES("expenses", R.string.nav_expenses, R.string.nav_short_expenses, Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong, isPrimaryBottomNav = true),
     EARNINGS("earnings", R.string.nav_earnings, R.string.nav_short_earnings, Icons.Rounded.TrendingUp, Icons.Outlined.TrendingUp, isPrimaryBottomNav = true),
     LOAD_QUOTE("load_quote", R.string.nav_cost_calculator, R.string.nav_short_calc, Icons.Rounded.Calculate, Icons.Outlined.Calculate, isPrimaryBottomNav = true),
+    DRIVER_SETTLEMENTS("driver_settlements", R.string.nav_driver_settlements, R.string.nav_driver_settlements, Icons.Rounded.Payments, Icons.Outlined.Payments),
     BROKERS("brokers", R.string.nav_brokers_lanes, R.string.nav_brokers_lanes, Icons.Rounded.BusinessCenter, Icons.Outlined.BusinessCenter),
     RESERVES("reserves", R.string.nav_reserves, R.string.nav_reserves, Icons.Rounded.Savings, Icons.Outlined.Savings),
     MAINTENANCE("maintenance", R.string.nav_maintenance, R.string.nav_maintenance, Icons.Rounded.VerifiedUser, Icons.Outlined.VerifiedUser),
@@ -235,6 +240,7 @@ fun MainShell(
     val advisorState by aiViewModel.advisorState.collectAsStateWithLifecycle()
     val documentState by aiViewModel.documentState.collectAsStateWithLifecycle()
     val smartSearchState by aiViewModel.smartSearchState.collectAsStateWithLifecycle()
+    val settlementCoachState by aiViewModel.settlementCoachState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -296,6 +302,7 @@ fun MainShell(
     var galleryTargetComplianceDoc by remember { mutableStateOf<ComplianceDoc?>(null) }
     var viewingComplianceDocId by remember { mutableStateOf<String?>(null) }
     var isExportingCompliancePdf by remember { mutableStateOf(false) }
+    var isExportingSettlementPdf by remember { mutableStateOf(false) }
 
     val launchReceiptCameraForExpense = rememberCameraReceiptCapture(
         onCaptured = { _, base64 ->
@@ -369,9 +376,14 @@ fun MainShell(
 
     val startGalleryPickerForComplianceDoc: (ComplianceDoc) -> Unit = { doc ->
         galleryTargetComplianceDoc = doc
-        launchGalleryForComplianceDoc.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+        try {
+            launchGalleryForComplianceDoc.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } catch (_: Exception) {
+            galleryTargetComplianceDoc = null
+            viewModel.showMessage("No photo picker available on this device.")
+        }
     }
 
     LaunchedEffect(snackbarMessage) {
@@ -775,7 +787,10 @@ fun MainShell(
             }
         },
         floatingActionButton = {
-                    if (selectedTab != MainTab.REPORTS && selectedTab != MainTab.LOAD_QUOTE) {
+                    if (selectedTab != MainTab.REPORTS &&
+                        selectedTab != MainTab.LOAD_QUOTE &&
+                        selectedTab != MainTab.DRIVER_SETTLEMENTS
+                    ) {
                         val isEarningsTab = selectedTab == MainTab.EARNINGS || selectedTab == MainTab.BROKERS
                         ExtendedFloatingActionButton(
                             onClick = {
@@ -1032,6 +1047,56 @@ fun MainShell(
                                             onSuccess = onDone,
                                         )
                                     },
+                                )
+
+                                MainTab.DRIVER_SETTLEMENTS -> DriverSettlementScreen(
+                                    data = data,
+                                    coachState = settlementCoachState,
+                                    isSaving = isSaving,
+                                    isExportingPdf = isExportingSettlementPdf,
+                                    onSaveSettlement = { settlement, isEdit, onSaved ->
+                                        viewModel.saveDriverSettlement(
+                                            settlement = settlement,
+                                            isEdit = isEdit,
+                                            onSuccess = onSaved,
+                                        )
+                                    },
+                                    onTogglePaid = viewModel::toggleDriverSettlementStatus,
+                                    onDeleteSettlement = { settlementId ->
+                                        viewModel.deleteDriverSettlement(settlementId)
+                                    },
+                                    onExportPdf = { settlement ->
+                                        if (!isExportingSettlementPdf) {
+                                            isExportingSettlementPdf = true
+                                            scope.launch {
+                                                val result = DriverSettlementExporter.exportAndSharePayStubPdf(
+                                                    context = context,
+                                                    settlement = settlement,
+                                                    carrierProfile = carrierInvoiceProfile,
+                                                )
+                                                isExportingSettlementPdf = false
+                                                result.fold(
+                                                    onSuccess = { file ->
+                                                        viewModel.showMessage("Pay stub PDF ready: $file")
+                                                    },
+                                                    onFailure = { e ->
+                                                        viewModel.showMessage(
+                                                            e.localizedMessage ?: "Failed to generate pay stub PDF"
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onRunAiAudit = { settlement, truck ->
+                                        aiViewModel.auditDriverSettlement(
+                                            settlement = settlement,
+                                            truck = truck,
+                                            fleetData = data,
+                                        )
+                                    },
+                                    onClearAiAudit = aiViewModel::clearSettlementAudit,
+                                    onShowMessage = viewModel::showMessage,
                                 )
 
                                 MainTab.BROKERS -> BrokersLanesScreen(

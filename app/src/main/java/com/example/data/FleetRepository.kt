@@ -30,6 +30,7 @@ const val MAX_TRUCKS_LIMIT = 100L
 const val MAX_BILLS_LIMIT = 100L
 const val MAX_MAINTENANCE_LIMIT = 200L
 const val MAX_COMPLIANCE_DOCS_LIMIT = 200L
+const val MAX_DRIVER_SETTLEMENTS_LIMIT = 200L
 private const val MAX_BATCH_OPS = 450
 
 class FleetRepository(
@@ -79,6 +80,9 @@ class FleetRepository(
 
     private fun complianceDocPhotosRef(uid: String) =
         db.collection("users").document(uid).collection("compliance_doc_photos")
+
+    private fun driverSettlementsRef(uid: String) =
+        db.collection("users").document(uid).collection("driver_settlements")
 
     private suspend fun commitInBatches(operations: List<(WriteBatch) -> Unit>) {
         if (operations.isEmpty()) return
@@ -388,6 +392,27 @@ class FleetRepository(
         }
     }
 
+    fun observeDriverSettlements(userId: String): Flow<List<DriverSettlement>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/driver_settlements"
+        emitAll(
+            driverSettlementsRef(uid)
+                .orderBy("payPeriodEndMillis", Query.Direction.DESCENDING)
+                .limit(MAX_DRIVER_SETTLEMENTS_LIMIT)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        DriverSettlement::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, uid, path)
+                    throw error
+                }
+        )
+    }.flowOn(Dispatchers.Default)
+
     private fun logStreamErrorIfActive(error: Throwable, uid: String, path: String) {
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -467,6 +492,7 @@ class FleetRepository(
         linkedBillIds: List<String> = emptyList(),
         linkedMaintenanceIds: List<String> = emptyList(),
         linkedComplianceDocIds: List<String> = emptyList(),
+        linkedSettlementIds: List<String> = emptyList(),
     ): Result<Unit> {
         var path = "users/$userId/trucks/${truck.id}"
         return try {
@@ -481,7 +507,13 @@ class FleetRepository(
             val updates = buildTruckMap(uid = uid, truck = truck.copy(name = cleanName), includeCreateFields = false)
 
             val nameChanged = previousName != null && previousName.trim() != cleanName
-            if (nameChanged && (linkedBillIds.isNotEmpty() || linkedMaintenanceIds.isNotEmpty() || linkedComplianceDocIds.isNotEmpty())) {
+            if (nameChanged && (
+                    linkedBillIds.isNotEmpty() ||
+                        linkedMaintenanceIds.isNotEmpty() ||
+                        linkedComplianceDocIds.isNotEmpty() ||
+                        linkedSettlementIds.isNotEmpty()
+                    )
+            ) {
                 val ops = mutableListOf<(WriteBatch) -> Unit>()
                 ops += { batch -> batch.update(docRef, updates) }
                 val renamePayload = mapOf(
@@ -496,6 +528,9 @@ class FleetRepository(
                 }
                 linkedComplianceDocIds.forEach { docId ->
                     ops += { batch -> batch.update(complianceDocsRef(uid).document(docId), renamePayload) }
+                }
+                linkedSettlementIds.forEach { settlementId ->
+                    ops += { batch -> batch.update(driverSettlementsRef(uid).document(settlementId), renamePayload) }
                 }
                 commitInBatches(ops)
             } else {
@@ -539,6 +574,7 @@ class FleetRepository(
         linkedBillIds: List<String> = emptyList(),
         linkedMaintenanceIds: List<String> = emptyList(),
         linkedComplianceDocIds: List<String> = emptyList(),
+        linkedSettlementIds: List<String> = emptyList(),
     ): Result<Unit> {
         var path = "users/$userId/trucks/$truckId"
         return try {
@@ -561,6 +597,9 @@ class FleetRepository(
             }
             linkedComplianceDocIds.forEach { docId ->
                 ops += { batch -> batch.update(complianceDocsRef(uid).document(docId), reassignPayload) }
+            }
+            linkedSettlementIds.forEach { settlementId ->
+                ops += { batch -> batch.update(driverSettlementsRef(uid).document(settlementId), reassignPayload) }
             }
             ops += { batch -> batch.delete(docRef) }
             commitInBatches(ops)
@@ -1496,7 +1535,11 @@ class FleetRepository(
             val validated = sanitizeFinancialGoal(uid, goal)
             val docRef = financialGoalsRef(uid).document(DEFAULT_FINANCIAL_GOAL_DOC_ID)
             path = docRef.path
-            val exists = documentExists ?: (goal.createdAt != null)
+            val exists = if (documentExists == true || goal.createdAt != null) {
+                true
+            } else {
+                docRef.get().await().exists()
+            }
             if (exists) {
                 try {
                     docRef.update(buildFinancialGoalUpdateMap(validated)).await()
@@ -1535,7 +1578,11 @@ class FleetRepository(
             val safeEmerg = emergencySavedCents.coerceIn(0L, 500_000_000L)
             val docRef = financialGoalsRef(uid).document(DEFAULT_FINANCIAL_GOAL_DOC_ID)
             path = docRef.path
-            val exists = documentExists ?: (currentGoal.createdAt != null)
+            val exists = if (documentExists == true || currentGoal.createdAt != null) {
+                true
+            } else {
+                docRef.get().await().exists()
+            }
             val createPayload = {
                 val created = sanitizeFinancialGoal(
                     uid,
@@ -1866,4 +1913,216 @@ class FleetRepository(
         "photoBase64" to photoBase64,
         "updatedAt" to FieldValue.serverTimestamp(),
     )
+
+    // --- WEEKLY DRIVER SETTLEMENT & PAY STUB MUTATIONS ---
+
+    suspend fun addDriverSettlement(userId: String, settlement: DriverSettlement): Result<String> {
+        var path = "users/$userId/driver_settlements"
+        return try {
+            val uid = requireUserId(userId)
+            val normalized = normalizeAndValidateDriverSettlement(settlement)
+            val docRef = driverSettlementsRef(uid).document()
+            path = docRef.path
+            docRef.set(buildDriverSettlementCreateMap(uid, normalized)).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDriverSettlement(userId: String, settlement: DriverSettlement): Result<Unit> {
+        var path = "users/$userId/driver_settlements/${settlement.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(settlement.id.isNotBlank()) { "Settlement ID is required." }
+            val normalized = normalizeAndValidateDriverSettlement(settlement)
+            val docRef = driverSettlementsRef(uid).document(settlement.id)
+            path = docRef.path
+            docRef.update(buildDriverSettlementUpdateMap(normalized)).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDriverSettlementStatus(
+        userId: String,
+        settlementId: String,
+        status: DriverSettlementStatus,
+    ): Result<Unit> {
+        var path = "users/$userId/driver_settlements/$settlementId"
+        return try {
+            val uid = requireUserId(userId)
+            require(settlementId.isNotBlank()) { "Settlement ID is required." }
+            val docRef = driverSettlementsRef(uid).document(settlementId)
+            path = docRef.path
+            docRef.update(
+                mapOf(
+                    "status" to status.name,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteDriverSettlement(userId: String, settlementId: String): Result<Unit> {
+        var path = "users/$userId/driver_settlements/$settlementId"
+        return try {
+            val uid = requireUserId(userId)
+            require(settlementId.isNotBlank()) { "Settlement ID is required." }
+            val docRef = driverSettlementsRef(uid).document(settlementId)
+            path = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun normalizeAndValidateDriverSettlement(settlement: DriverSettlement): DriverSettlement {
+        val cleanDriver = settlement.driverName.trim()
+        require(cleanDriver.length in 1..80) { "Driver name must be 1 to 80 characters." }
+        val cleanNumber = settlement.settlementNumber.trim()
+        require(cleanNumber.length in 1..40) { "Settlement number must be 1 to 40 characters." }
+        require(settlement.truckId.isNotBlank()) { "Truck selection is required." }
+        require(settlement.payPeriodStartMillis in 1L..4_102_444_800_000L) { "Invalid pay period start date." }
+        require(
+            settlement.payPeriodEndMillis in settlement.payPeriodStartMillis..4_102_444_800_000L
+        ) { "Pay period end date must be on or after start date." }
+        require(settlement.grossRevenueCents in 0L..1_000_000_000L) { "Gross revenue is out of valid range." }
+        require(
+            !settlement.driverPercent.isNaN() &&
+                !settlement.driverPercent.isInfinite() &&
+                settlement.driverPercent in 0.0..100.0
+        ) { "Driver percentage must be between 0% and 100%." }
+        require(settlement.loadedMiles in 0L..100_000L) { "Loaded miles must be between 0 and 100,000." }
+        require(settlement.ratePerMileCents in 0L..10_000L) { "Rate per mile must be between $0.00 and $100.00." }
+        require(settlement.flatPayCents in 0L..100_000_000L) { "Flat weekly pay is out of valid range." }
+        require(settlement.bonusAccessorialCents in 0L..100_000_000L) { "Bonus/detention pay is out of valid range." }
+        require(settlement.reimbursementCents in 0L..100_000_000L) { "Reimbursements are out of valid range." }
+        require(settlement.fuelAdvanceCents in 0L..100_000_000L) { "Fuel advance is out of valid range." }
+        require(settlement.escrowDeductionCents in 0L..100_000_000L) { "Escrow deduction is out of valid range." }
+        require(settlement.insuranceDeductionCents in 0L..100_000_000L) { "Insurance deduction is out of valid range." }
+        require(settlement.otherDeductionCents in 0L..100_000_000L) { "Other deduction is out of valid range." }
+
+        val structure = DriverPayStructure.fromRaw(settlement.payStructure)
+        val math = computeDriverSettlementMath(
+            payStructure = structure,
+            grossRevenueCents = settlement.grossRevenueCents,
+            driverPercent = settlement.driverPercent,
+            loadedMiles = settlement.loadedMiles,
+            ratePerMileCents = settlement.ratePerMileCents,
+            flatPayCents = settlement.flatPayCents,
+            bonusAccessorialCents = settlement.bonusAccessorialCents,
+            reimbursementCents = settlement.reimbursementCents,
+            fuelAdvanceCents = settlement.fuelAdvanceCents,
+            escrowDeductionCents = settlement.escrowDeductionCents,
+            insuranceDeductionCents = settlement.insuranceDeductionCents,
+            otherDeductionCents = settlement.otherDeductionCents,
+        )
+        require(math.basePayCents in 0L..1_000_000_000L) { "Calculated base pay is out of valid range." }
+        require(math.totalDeductionsCents in 0L..400_000_000L) { "Total deductions are out of valid range." }
+        require(math.netPayCents in -400_000_000L..1_200_000_000L) { "Calculated net pay is out of valid range." }
+
+        return settlement.copy(
+            truckId = settlement.truckId.trim().ifBlank { FLEET_GENERAL_TRUCK_ID },
+            truckName = settlement.truckName.trim().ifBlank { FLEET_GENERAL_TRUCK_NAME }.take(80),
+            driverName = cleanDriver,
+            settlementNumber = cleanNumber,
+            payStructure = structure.name,
+            basePayCents = math.basePayCents,
+            totalDeductionsCents = math.totalDeductionsCents,
+            netPayCents = math.netPayCents,
+            status = DriverSettlementStatus.fromRaw(settlement.status).name,
+            paymentMethod = PaymentMethod.fromRaw(settlement.paymentMethod).name,
+            otherDeductionNote = settlement.otherDeductionNote?.trim()?.takeIf { it.isNotEmpty() }?.take(120),
+            notes = settlement.notes?.trim()?.takeIf { it.isNotEmpty() }?.take(400),
+        )
+    }
+
+    private fun buildDriverSettlementCreateMap(uid: String, settlement: DriverSettlement): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "userId" to uid,
+            "truckId" to settlement.truckId,
+            "truckName" to settlement.truckName,
+            "driverName" to settlement.driverName,
+            "settlementNumber" to settlement.settlementNumber,
+            "payPeriodStartMillis" to settlement.payPeriodStartMillis,
+            "payPeriodEndMillis" to settlement.payPeriodEndMillis,
+            "payStructure" to settlement.payStructure,
+            "grossRevenueCents" to settlement.grossRevenueCents,
+            "driverPercent" to settlement.driverPercent,
+            "loadedMiles" to settlement.loadedMiles,
+            "ratePerMileCents" to settlement.ratePerMileCents,
+            "flatPayCents" to settlement.flatPayCents,
+            "bonusAccessorialCents" to settlement.bonusAccessorialCents,
+            "reimbursementCents" to settlement.reimbursementCents,
+            "fuelAdvanceCents" to settlement.fuelAdvanceCents,
+            "escrowDeductionCents" to settlement.escrowDeductionCents,
+            "insuranceDeductionCents" to settlement.insuranceDeductionCents,
+            "otherDeductionCents" to settlement.otherDeductionCents,
+            "otherDeductionNote" to settlement.otherDeductionNote,
+            "basePayCents" to settlement.basePayCents,
+            "totalDeductionsCents" to settlement.totalDeductionsCents,
+            "netPayCents" to settlement.netPayCents,
+            "status" to settlement.status,
+            "paymentMethod" to settlement.paymentMethod,
+            "notes" to settlement.notes,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    private fun buildDriverSettlementUpdateMap(settlement: DriverSettlement): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "truckId" to settlement.truckId,
+            "truckName" to settlement.truckName,
+            "driverName" to settlement.driverName,
+            "settlementNumber" to settlement.settlementNumber,
+            "payPeriodStartMillis" to settlement.payPeriodStartMillis,
+            "payPeriodEndMillis" to settlement.payPeriodEndMillis,
+            "payStructure" to settlement.payStructure,
+            "grossRevenueCents" to settlement.grossRevenueCents,
+            "driverPercent" to settlement.driverPercent,
+            "loadedMiles" to settlement.loadedMiles,
+            "ratePerMileCents" to settlement.ratePerMileCents,
+            "flatPayCents" to settlement.flatPayCents,
+            "bonusAccessorialCents" to settlement.bonusAccessorialCents,
+            "reimbursementCents" to settlement.reimbursementCents,
+            "fuelAdvanceCents" to settlement.fuelAdvanceCents,
+            "escrowDeductionCents" to settlement.escrowDeductionCents,
+            "insuranceDeductionCents" to settlement.insuranceDeductionCents,
+            "otherDeductionCents" to settlement.otherDeductionCents,
+            "otherDeductionNote" to settlement.otherDeductionNote,
+            "basePayCents" to settlement.basePayCents,
+            "totalDeductionsCents" to settlement.totalDeductionsCents,
+            "netPayCents" to settlement.netPayCents,
+            "status" to settlement.status,
+            "paymentMethod" to settlement.paymentMethod,
+            "notes" to settlement.notes,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        val result = mutableMapOf<String, Any>()
+        raw.forEach { (k, v) ->
+            result[k] = v ?: FieldValue.delete()
+        }
+        return result
+    }
 }

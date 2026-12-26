@@ -179,7 +179,16 @@ fun AiDocumentTab(
                 }
 
                 Button(
-                    onClick = { documentPickerLauncher.launch(SUPPORTED_DOC_MIME_TYPES) },
+                    onClick = {
+                        localReadError = null
+                        try {
+                            documentPickerLauncher.launch(SUPPORTED_DOC_MIME_TYPES)
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            localReadError = "No file picker app is available on this device."
+                        } catch (_: SecurityException) {
+                            localReadError = "Unable to open the system file picker due to restricted permissions."
+                        }
+                    },
                     enabled = !documentState.isAnalyzing,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -532,13 +541,17 @@ private fun readAttachedDocument(context: Context, uri: Uri): Result<AttachedDoc
         error("File is too large (${formatFileSize(reportedSize)}). Maximum size is 15 MB.")
     }
 
-    val rawBytes = resolver.openInputStream(uri)?.use { stream ->
-        val bytes = stream.readBytes()
-        if (bytes.size.toLong() > MAX_UPLOAD_DOCUMENT_BYTES) {
-            error("File exceeds 15 MB limit. Please select a smaller document.")
-        }
-        bytes
-    } ?: error("Unable to open the selected file.")
+    val rawBytes = try {
+        resolver.openInputStream(uri)?.use { stream ->
+            val bytes = stream.readBytes()
+            if (bytes.size.toLong() > MAX_UPLOAD_DOCUMENT_BYTES) {
+                error("File exceeds 15 MB limit. Please select a smaller document.")
+            }
+            bytes
+        } ?: error("Unable to open the selected file.")
+    } catch (_: SecurityException) {
+        error("Permission to read this file was denied or expired. Please pick it again.")
+    }
 
     if (rawBytes.isEmpty()) error("Selected file is empty.")
 

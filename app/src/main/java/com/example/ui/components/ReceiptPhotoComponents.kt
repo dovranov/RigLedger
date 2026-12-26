@@ -1,8 +1,9 @@
 package com.example.ui.components
 
-import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
-import android.content.pm.PackageManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -69,7 +70,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.MAX_RECEIPT_BASE64_LENGTH
@@ -184,9 +184,25 @@ fun rememberReceiptImageBitmap(base64: String?): ImageBitmap? {
 }
 
 /**
- * Reusable Compose camera capture launcher handling CAMERA runtime permission,
- * FileProvider temporary URI creation, ActivityResultContracts.TakePicture, and
- * background JPEG compression into Base64 for Firestore attachment.
+ * Extends [ActivityResultContracts.TakePicture] with explicit [ClipData] and read/write
+ * URI permission flags so all OEM camera apps (API 24-36) can write to our FileProvider URI
+ * without requiring the dangerous CAMERA permission in AndroidManifest.xml.
+ */
+private class GrantingTakePictureContract : ActivityResultContracts.TakePicture() {
+    override fun createIntent(context: Context, input: Uri): Intent {
+        return super.createIntent(context, input).apply {
+            clipData = ClipData.newRawUri(null, input)
+            addFlags(
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+    }
+}
+
+/**
+ * Reusable Compose camera capture launcher using zero-permission system camera delegation,
+ * FileProvider temporary URI creation, GrantingTakePictureContract, and background JPEG
+ * compression into Base64 for Firestore attachment.
  */
 @Composable
 fun rememberCameraReceiptCapture(
@@ -195,13 +211,12 @@ fun rememberCameraReceiptCapture(
 ): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val permissionDeniedMsg = stringResource(R.string.camera_permission_denied)
 
     var pendingFile by remember { mutableStateOf<File?>(null) }
     var pendingUri by remember { mutableStateOf<Uri?>(null) }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture(),
+        contract = GrantingTakePictureContract(),
     ) { success ->
         val file = pendingFile
         val uri = pendingUri
@@ -219,7 +234,7 @@ fun rememberCameraReceiptCapture(
                 if (result != null) {
                     onCaptured(result.first, result.second)
                 } else {
-                    onError("Could not process captured receipt photo. Please try again.")
+                    onError("Could not process captured photo. Please try again.")
                 }
             }
         } else {
@@ -227,7 +242,7 @@ fun rememberCameraReceiptCapture(
         }
     }
 
-    val launchCameraNow: () -> Unit = {
+    return {
         val created = createReceiptCaptureFileAndUri(context)
         if (created == null) {
             onError("Unable to prepare temporary file for camera capture.")
@@ -236,34 +251,22 @@ fun rememberCameraReceiptCapture(
             pendingUri = created.second
             try {
                 takePictureLauncher.launch(created.second)
+            } catch (_: ActivityNotFoundException) {
+                runCatching { created.first.delete() }
+                pendingFile = null
+                pendingUri = null
+                onError("No camera app is available on this device. Try selecting from Gallery.")
+            } catch (_: SecurityException) {
+                runCatching { created.first.delete() }
+                pendingFile = null
+                pendingUri = null
+                onError("Camera access was blocked by the system. Try selecting a photo from Gallery.")
             } catch (_: Exception) {
                 runCatching { created.first.delete() }
                 pendingFile = null
                 pendingUri = null
-                onError("No camera app available on this device.")
+                onError("Unable to open the camera app on this device.")
             }
-        }
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            launchCameraNow()
-        } else {
-            onError(permissionDeniedMsg)
-        }
-    }
-
-    return {
-        val hasCameraPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasCameraPermission) {
-            launchCameraNow()
-        } else {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 }

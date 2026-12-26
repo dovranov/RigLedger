@@ -225,3 +225,13 @@ data class StreamedAdvisorResult(
     val text: String,
     val sources: List<GroundingSource>,
 )
+
+data class SettlementAiAuditResult(
+    val verdictLabel: String,
+    val healthScore: Int,
+    val headlineSummary: String,
+    val rateCoachingTips: List<String>,
+    val auditRedFlags: List<String>,
+    val suggestedAction: String,
+)
+

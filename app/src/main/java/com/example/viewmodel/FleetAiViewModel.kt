@@ -11,8 +11,11 @@ import com.example.ai.AttachedDocument
 import com.example.ai.FleetAiService
 import com.example.ai.ParsedEarningDraft
 import com.example.ai.ParsedExpenseDraft
+import com.example.ai.SettlementAiAuditResult
 import com.example.ai.SmartSearchResult
 import com.example.ai.buildFleetContextSummary
+import com.example.data.DriverSettlement
+import com.example.data.Truck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +58,13 @@ data class SmartSearchUiState(
     val errorMessage: String? = null,
 )
 
+data class SettlementCoachUiState(
+    val isLoading: Boolean = false,
+    val result: SettlementAiAuditResult? = null,
+    val errorMessage: String? = null,
+    val auditedLabel: String? = null,
+)
+
 class FleetAiViewModel(
     private val aiService: FleetAiService = FleetAiService(),
 ) : ViewModel() {
@@ -73,6 +83,9 @@ class FleetAiViewModel(
 
     private val _smartSearchState = MutableStateFlow(SmartSearchUiState())
     val smartSearchState: StateFlow<SmartSearchUiState> = _smartSearchState.asStateFlow()
+
+    private val _settlementCoachState = MutableStateFlow(SettlementCoachUiState())
+    val settlementCoachState: StateFlow<SettlementCoachUiState> = _settlementCoachState.asStateFlow()
 
     fun parseReceiptImage(bitmap: Bitmap) {
         viewModelScope.launch {
@@ -343,5 +356,67 @@ class FleetAiViewModel(
 
     fun clearSmartSearch() {
         _smartSearchState.value = SmartSearchUiState()
+    }
+
+    // --- Weekly Driver Settlement AI Coach & Audit ---
+
+    fun auditDriverSettlement(
+        settlement: DriverSettlement,
+        truck: Truck?,
+        fleetData: FleetUiData,
+    ) {
+        if (_settlementCoachState.value.isLoading) return
+        val label = buildString {
+            append(settlement.driverName.trim().ifBlank { "Driver Draft" })
+            if (settlement.settlementNumber.isNotBlank()) {
+                append(" · ${settlement.settlementNumber.trim()}")
+            }
+        }
+        _settlementCoachState.update {
+            it.copy(
+                isLoading = true,
+                errorMessage = null,
+                auditedLabel = label,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val contextSummary = buildFleetContextSummary(fleetData)
+                val result = aiService.auditDriverSettlement(
+                    settlement = settlement,
+                    truck = truck,
+                    fleetContextSummary = contextSummary,
+                )
+                _settlementCoachState.update {
+                    it.copy(
+                        isLoading = false,
+                        result = result,
+                        errorMessage = null,
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_VM_TAG, "Settlement AI audit timed out", e)
+                _settlementCoachState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "AI settlement audit timed out. Please try again.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_VM_TAG, "Settlement AI audit failed", e)
+                _settlementCoachState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Unable to run settlement AI audit.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearSettlementAudit() {
+        _settlementCoachState.value = SettlementCoachUiState()
     }
 }

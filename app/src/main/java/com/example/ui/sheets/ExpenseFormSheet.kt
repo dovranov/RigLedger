@@ -566,9 +566,13 @@ fun ExpenseFormSheet(
                         OutlinedButton(
                             onClick = {
                                 pendingGalleryAutoScan = false
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
+                                try {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                } catch (_: Exception) {
+                                    validationError = "No photo picker is available on this device."
+                                }
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -648,9 +652,14 @@ fun ExpenseFormSheet(
                     OutlinedButton(
                         onClick = {
                             pendingGalleryAutoScan = true
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            try {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            } catch (_: Exception) {
+                                pendingGalleryAutoScan = false
+                                validationError = "No photo picker is available on this device."
+                            }
                         },
                         enabled = receiptParseState !is ReceiptParseState.Parsing,
                         shape = RoundedCornerShape(12.dp),

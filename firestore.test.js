@@ -1275,3 +1275,226 @@ test("Owner can batch create, list, attach/replace photo, update, and batch dele
   delBatch.delete(photoRef);
   await assertSucceeds(delBatch.commit());
 });
+
+// --- WEEKLY DRIVER SETTLEMENTS & PAY STUBS ---
+
+test("Unauthenticated and cross-user access to driver_settlements is strictly denied", async () => {
+  const created = pastDate(10000);
+  const startMs = Date.now() - 86400000 * 7;
+  const endMs = Date.now() - 86400000;
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection(`users/${ALICE_UID}/driver_settlements`)
+      .doc("stl_1")
+      .set({
+        userId: ALICE_UID,
+        truckId: "FLEET_GENERAL",
+        truckName: "All Fleet",
+        driverName: "Carlos Mendez",
+        settlementNumber: "STL-20261226-01",
+        payPeriodStartMillis: startMs,
+        payPeriodEndMillis: endMs,
+        payStructure: "PERCENT_OF_GROSS",
+        grossRevenueCents: 685000,
+        driverPercent: 28.0,
+        loadedMiles: 2450,
+        ratePerMileCents: 65,
+        flatPayCents: 0,
+        bonusAccessorialCents: 12500,
+        reimbursementCents: 4500,
+        fuelAdvanceCents: 15000,
+        escrowDeductionCents: 0,
+        insuranceDeductionCents: 0,
+        otherDeductionCents: 0,
+        basePayCents: 191800,
+        totalDeductionsCents: 15000,
+        netPayCents: 193800,
+        status: "DRAFT",
+        paymentMethod: "BANK_ACH",
+        createdAt: created,
+        updatedAt: created,
+      });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/driver_settlements`).limit(50).get());
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/driver_settlements`).doc("stl_1").get());
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/driver_settlements`).limit(50).get());
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/driver_settlements`).doc("stl_1").get());
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/driver_settlements`).doc("stl_1").update({
+      status: "PAID",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/driver_settlements`).doc("stl_1").delete());
+});
+
+test("Owner can create, list (bounded), update status, rename truck, and delete driver_settlements with strict validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = pastDate(10000);
+  const startMs = Date.now() - 86400000 * 7;
+  const endMs = Date.now() - 86400000;
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/trucks`).doc("truck_901").set({
+      userId: ALICE_UID,
+      name: "Unit #901 Kenworth",
+      odometerMiles: 295000,
+      monthlyPaymentCents: 220000,
+      monthlyInsuranceCents: 95000,
+      archived: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  const stlRef = aliceDb.collection(`users/${ALICE_UID}/driver_settlements`).doc("stl_901");
+  await assertSucceeds(
+    stlRef.set({
+      userId: ALICE_UID,
+      truckId: "truck_901",
+      truckName: "Unit #901 Kenworth",
+      driverName: "Marcus Vance",
+      settlementNumber: "STL-20261226-01",
+      payPeriodStartMillis: startMs,
+      payPeriodEndMillis: endMs,
+      payStructure: "PERCENT_OF_GROSS",
+      grossRevenueCents: 740000,
+      driverPercent: 28.5,
+      loadedMiles: 2680,
+      ratePerMileCents: 65,
+      flatPayCents: 0,
+      bonusAccessorialCents: 15000,
+      reimbursementCents: 6000,
+      fuelAdvanceCents: 10000,
+      escrowDeductionCents: 5000,
+      insuranceDeductionCents: 0,
+      otherDeductionCents: 2500,
+      otherDeductionNote: "ELD tablet mount",
+      basePayCents: 210900,
+      totalDeductionsCents: 17500,
+      netPayCents: 214400,
+      status: "DRAFT",
+      paymentMethod: "BANK_ACH",
+      notes: "Clean week — zero late deliveries",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bounded list query succeeds; unbounded or >200 list fails
+  await assertSucceeds(
+    aliceDb
+      .collection(`users/${ALICE_UID}/driver_settlements`)
+      .orderBy("payPeriodEndMillis", "desc")
+      .limit(200)
+      .get()
+  );
+  await assertFails(aliceDb.collection(`users/${ALICE_UID}/driver_settlements`).get());
+  await assertFails(aliceDb.collection(`users/${ALICE_UID}/driver_settlements`).limit(201).get());
+
+  // Quick status update succeeds
+  await assertSucceeds(
+    stlRef.update({
+      status: "PAID",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Reject invalid payStructure
+  await assertFails(
+    stlRef.update({
+      payStructure: "HOURLY_UNKNOWN",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Reject end date before start date
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/driver_settlements`).doc("stl_bad_dates").set({
+      userId: ALICE_UID,
+      truckId: "truck_901",
+      truckName: "Unit #901 Kenworth",
+      driverName: "Bad Dates",
+      settlementNumber: "STL-BAD-01",
+      payPeriodStartMillis: endMs,
+      payPeriodEndMillis: startMs,
+      payStructure: "FLAT_WEEKLY",
+      grossRevenueCents: 0,
+      driverPercent: 28,
+      loadedMiles: 0,
+      ratePerMileCents: 0,
+      flatPayCents: 180000,
+      bonusAccessorialCents: 0,
+      reimbursementCents: 0,
+      fuelAdvanceCents: 0,
+      escrowDeductionCents: 0,
+      insuranceDeductionCents: 0,
+      otherDeductionCents: 0,
+      basePayCents: 180000,
+      totalDeductionsCents: 0,
+      netPayCents: 180000,
+      status: "DRAFT",
+      paymentMethod: "BANK_ACH",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject orphan truckId
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/driver_settlements`).doc("stl_bad_truck").set({
+      userId: ALICE_UID,
+      truckId: "ghost_truck",
+      truckName: "Ghost Truck",
+      driverName: "Ghost Driver",
+      settlementNumber: "STL-GHOST-01",
+      payPeriodStartMillis: startMs,
+      payPeriodEndMillis: endMs,
+      payStructure: "FLAT_WEEKLY",
+      grossRevenueCents: 0,
+      driverPercent: 28,
+      loadedMiles: 0,
+      ratePerMileCents: 0,
+      flatPayCents: 180000,
+      bonusAccessorialCents: 0,
+      reimbursementCents: 0,
+      fuelAdvanceCents: 0,
+      escrowDeductionCents: 0,
+      insuranceDeductionCents: 0,
+      otherDeductionCents: 0,
+      basePayCents: 180000,
+      totalDeductionsCents: 0,
+      netPayCents: 180000,
+      status: "DRAFT",
+      paymentMethod: "BANK_ACH",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject immutable createdAt edit
+  await assertFails(
+    stlRef.update({
+      createdAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Truck rename update succeeds
+  await assertSucceeds(
+    stlRef.update({
+      truckName: "Unit #901 T680",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Delete succeeds
+  await assertSucceeds(stlRef.delete());
+});
+

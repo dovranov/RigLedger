@@ -142,6 +142,20 @@ service cloud.firestore {
         ];
     }
 
+    function isValidDriverPayStructure(mode) {
+      return mode is string &&
+        mode.size() >= 1 &&
+        mode.size() <= 24 &&
+        mode in ['PERCENT_OF_GROSS', 'CENTS_PER_MILE', 'FLAT_WEEKLY'];
+    }
+
+    function isValidDriverSettlementStatus(status) {
+      return status is string &&
+        status.size() >= 1 &&
+        status.size() <= 16 &&
+        status in ['DRAFT', 'PAID'];
+    }
+
     function truckExistsOrGeneral(userId, truckId) {
       return truckId == 'FLEET_GENERAL' ||
         exists(/databases/$(database)/documents/users/$(userId)/trucks/$(truckId));
@@ -406,6 +420,81 @@ service cloud.firestore {
         data.photoBase64 is string &&
         data.photoBase64.size() >= 1 &&
         data.photoBase64.size() <= 450000 &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Validation Blueprint: DriverSettlement
+    function isValidDriverSettlement(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        isValidId(data.truckId) &&
+        data.truckName is string &&
+        data.truckName.size() >= 1 &&
+        data.truckName.size() <= 80 &&
+        data.driverName is string &&
+        data.driverName.size() >= 1 &&
+        data.driverName.size() <= 80 &&
+        data.settlementNumber is string &&
+        data.settlementNumber.size() >= 1 &&
+        data.settlementNumber.size() <= 32 &&
+        data.payPeriodStartMillis is int &&
+        data.payPeriodStartMillis > 0 &&
+        data.payPeriodStartMillis <= 4102444800000 &&
+        data.payPeriodEndMillis is int &&
+        data.payPeriodEndMillis >= data.payPeriodStartMillis &&
+        data.payPeriodEndMillis <= 4102444800000 &&
+        isValidDriverPayStructure(data.payStructure) &&
+        data.grossRevenueCents is int &&
+        data.grossRevenueCents >= 0 &&
+        data.grossRevenueCents <= 1000000000 &&
+        data.driverPercent is number &&
+        data.driverPercent >= 0 &&
+        data.driverPercent <= 100 &&
+        data.loadedMiles is int &&
+        data.loadedMiles >= 0 &&
+        data.loadedMiles <= 100000 &&
+        data.ratePerMileCents is int &&
+        data.ratePerMileCents >= 0 &&
+        data.ratePerMileCents <= 10000 &&
+        data.flatPayCents is int &&
+        data.flatPayCents >= 0 &&
+        data.flatPayCents <= 100000000 &&
+        data.bonusAccessorialCents is int &&
+        data.bonusAccessorialCents >= 0 &&
+        data.bonusAccessorialCents <= 100000000 &&
+        data.reimbursementCents is int &&
+        data.reimbursementCents >= 0 &&
+        data.reimbursementCents <= 100000000 &&
+        data.fuelAdvanceCents is int &&
+        data.fuelAdvanceCents >= 0 &&
+        data.fuelAdvanceCents <= 100000000 &&
+        data.escrowDeductionCents is int &&
+        data.escrowDeductionCents >= 0 &&
+        data.escrowDeductionCents <= 100000000 &&
+        data.insuranceDeductionCents is int &&
+        data.insuranceDeductionCents >= 0 &&
+        data.insuranceDeductionCents <= 100000000 &&
+        data.otherDeductionCents is int &&
+        data.otherDeductionCents >= 0 &&
+        data.otherDeductionCents <= 100000000 &&
+        (!('otherDeductionNote' in data) || data.otherDeductionNote == null || (data.otherDeductionNote is string && data.otherDeductionNote.size() <= 120)) &&
+        data.basePayCents is int &&
+        data.basePayCents >= 0 &&
+        data.basePayCents <= 1000000000 &&
+        data.totalDeductionsCents is int &&
+        data.totalDeductionsCents >= 0 &&
+        data.totalDeductionsCents <= 400000000 &&
+        data.netPayCents is int &&
+        data.netPayCents >= -400000000 &&
+        data.netPayCents <= 1200000000 &&
+        isValidDriverSettlementStatus(data.status) &&
+        isValidPaymentMethod(data.paymentMethod) &&
+        (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
         data.updatedAt is timestamp &&
         data.updatedAt <= request.time;
     }
@@ -1012,6 +1101,122 @@ service cloud.firestore {
           incoming().docId == existing().docId &&
           hasMonotonicUpdateTime() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['photoBase64', 'updatedAt']);
+      }
+
+      // Weekly Driver Settlements & Pay Stubs
+      match /driver_settlements/{settlementId} {
+        allow list: if isOwner(userId) && isBoundedList(200);
+        allow get, delete: if isOwner(userId) && isValidId(settlementId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(settlementId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'truckId',
+            'truckName',
+            'driverName',
+            'settlementNumber',
+            'payPeriodStartMillis',
+            'payPeriodEndMillis',
+            'payStructure',
+            'grossRevenueCents',
+            'driverPercent',
+            'loadedMiles',
+            'ratePerMileCents',
+            'flatPayCents',
+            'bonusAccessorialCents',
+            'reimbursementCents',
+            'fuelAdvanceCents',
+            'escrowDeductionCents',
+            'insuranceDeductionCents',
+            'otherDeductionCents',
+            'basePayCents',
+            'totalDeductionsCents',
+            'netPayCents',
+            'status',
+            'paymentMethod',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'truckId',
+            'truckName',
+            'driverName',
+            'settlementNumber',
+            'payPeriodStartMillis',
+            'payPeriodEndMillis',
+            'payStructure',
+            'grossRevenueCents',
+            'driverPercent',
+            'loadedMiles',
+            'ratePerMileCents',
+            'flatPayCents',
+            'bonusAccessorialCents',
+            'reimbursementCents',
+            'fuelAdvanceCents',
+            'escrowDeductionCents',
+            'insuranceDeductionCents',
+            'otherDeductionCents',
+            'otherDeductionNote',
+            'basePayCents',
+            'totalDeductionsCents',
+            'netPayCents',
+            'status',
+            'paymentMethod',
+            'notes',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidDriverSettlement(incoming(), userId) &&
+          truckExistsOrGeneral(userId, incoming().truckId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(settlementId) &&
+          isValidDriverSettlement(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
+          (
+            // Action: Edit full driver settlement
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'truckId',
+              'truckName',
+              'driverName',
+              'settlementNumber',
+              'payPeriodStartMillis',
+              'payPeriodEndMillis',
+              'payStructure',
+              'grossRevenueCents',
+              'driverPercent',
+              'loadedMiles',
+              'ratePerMileCents',
+              'flatPayCents',
+              'bonusAccessorialCents',
+              'reimbursementCents',
+              'fuelAdvanceCents',
+              'escrowDeductionCents',
+              'insuranceDeductionCents',
+              'otherDeductionCents',
+              'otherDeductionNote',
+              'basePayCents',
+              'totalDeductionsCents',
+              'netPayCents',
+              'status',
+              'paymentMethod',
+              'notes',
+              'updatedAt'
+            ]) ||
+            // Action: Quick status toggle (Draft <-> Paid)
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            // Action: Batch truck rename or delete reassignment
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckId', 'truckName', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckName', 'updatedAt'])
+          ) &&
+          (
+            incoming().truckId == existing().truckId ||
+            truckExistsOrGeneral(userId, incoming().truckId)
+          );
       }
     }
   }
