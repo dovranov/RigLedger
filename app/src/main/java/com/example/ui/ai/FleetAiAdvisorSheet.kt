@@ -135,7 +135,7 @@ fun FleetAiAdvisorSheet(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "RigLedger AI Hub",
+                            text = "Truck Ledger AI Hub",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )

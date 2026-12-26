@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">RigLedger</string>
+    <string name="app_name">Truck Ledger</string>
     <string name="tagline">Fleet &amp; Truck Expense Ledger</string>
     <string name="sign_in_with_google">Sign in with Google</string>
     <string name="signing_in">Signing in…</string>

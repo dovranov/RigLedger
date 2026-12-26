@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_rigledger_custom_icon"
+        android:drawable="@drawable/truck_ledger_icon_1798298365517"
         android:gravity="center" />
 </layer-list>

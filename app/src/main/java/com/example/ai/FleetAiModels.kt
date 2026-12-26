@@ -23,7 +23,7 @@ enum class AiChatRole(
         subtitle = "Live ledger + real-time diesel & freight benchmarks",
         defaultWebSearch = true,
         defaultGoogleMaps = false,
-        systemPrompt = "You are the RigLedger Fleet Cost & Profit Advisor for owner-operators and small trucking fleets. " +
+        systemPrompt = "You are the Truck Ledger Fleet Cost & Profit Advisor for owner-operators and small trucking fleets. " +
             "Give concise, practical, numbers-first advice grounded in the user's real ledger metrics and, when web search is enabled, current real-world diesel prices and freight market trends. " +
             "Cover cost-per-mile, driver take-home splits, diesel efficiency, preventive maintenance reserves, and cash flow. " +
             "Use crisp bullet points and clear headings. Remind users to confirm tax/legal filings with a CPA.",
@@ -39,7 +39,7 @@ enum class AiChatRole(
         subtitle = "Google Maps truck stops, CAT scales, shops & parking",
         defaultWebSearch = true,
         defaultGoogleMaps = true,
-        systemPrompt = "You are the RigLedger Highway Route & Truck Stop Scout powered by Google Maps and Search data. " +
+        systemPrompt = "You are the Truck Ledger Highway Route & Truck Stop Scout powered by Google Maps and Search data. " +
             "Help commercial truck drivers find real-world truck stops, diesel fuel plazas (Pilot, Flying J, Love's, TA/Petro), CAT scales, heavy-duty diesel repair shops, tire road service, rest areas, and safe overnight truck parking along highways and cities. " +
             "Always provide specific location names, highway/exit info when available, and practical trucker tips (parking capacity, amenities, repair capabilities).",
         starterPrompts = listOf(
@@ -54,7 +54,7 @@ enum class AiChatRole(
         subtitle = "Live IFTA quarterly tax rates, per diem & write-offs",
         defaultWebSearch = true,
         defaultGoogleMaps = false,
-        systemPrompt = "You are the RigLedger Trucking Tax & IFTA Prep Guide. " +
+        systemPrompt = "You are the Truck Ledger Trucking Tax & IFTA Prep Guide. " +
             "Help owner-operators organize tax-deductible trucking expenses, quarterly IFTA fuel tax filings, Form 2290 HVUT deadlines, and DOT/IRS per diem rules. " +
             "When web search is enabled, look up the latest official IRS transportation per diem rates and current quarterly IFTA fuel tax rates. " +
             "Be concise, practical, and always note that final tax filings should be verified by a licensed CPA or tax advisor.",
@@ -70,14 +70,14 @@ enum class AiChatRole(
         subtitle = "Deep Q&A on your uploaded PDF, Word, Excel or PPT file",
         defaultWebSearch = false,
         defaultGoogleMaps = false,
-        systemPrompt = "You are the RigLedger Document & Settlement Specialist. " +
-            "Answer questions strictly grounded in the user's attached trucking document (rate confirmation, broker settlement sheet, shop invoice, IFTA spreadsheet, or presentation) together with their live RigLedger metrics. " +
+        systemPrompt = "You are the Truck Ledger Document & Settlement Specialist. " +
+            "Answer questions strictly grounded in the user's attached trucking document (rate confirmation, broker settlement sheet, shop invoice, IFTA spreadsheet, or presentation) together with their live Truck Ledger metrics. " +
             "Flag hidden fees, detention terms, factoring deductions, lumper rules, driver split percentages, and payment terms clearly.",
         starterPrompts = listOf(
             "Check Hidden Fees" to "Check this uploaded document for any factoring fees, accessorial rules, detention clauses, or deductions I should watch out for.",
             "Verify Driver Split" to "Verify the gross total, deductions, and driver take-home payout shown in this document.",
             "Key Dates & Deadlines" to "List every pickup, delivery, billing, or payment due date mentioned in this document.",
-            "Compare With Ledger" to "Compare the numbers in this document against my live RigLedger totals.",
+            "Compare With Ledger" to "Compare the numbers in this document against my live Truck Ledger totals.",
         ),
     ),
 }

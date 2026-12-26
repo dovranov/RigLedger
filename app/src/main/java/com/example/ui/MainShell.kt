@@ -465,7 +465,7 @@ fun MainShell(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "Open RigLedger AI Hub",
+                            contentDescription = "Open Truck Ledger AI Hub",
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
@@ -558,7 +558,7 @@ fun MainShell(
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                             ) {
                                 Text(
-                                    text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "RigLedger Driver",
+                                    text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "Truck Ledger Driver",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,

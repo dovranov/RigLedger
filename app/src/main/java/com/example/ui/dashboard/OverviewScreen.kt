@@ -300,7 +300,7 @@ fun OverviewScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "RigLedger AI Hub",
+                                    text = "Truck Ledger AI Hub",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
@@ -315,7 +315,7 @@ fun OverviewScreen(
                             Spacer(Modifier.width(8.dp))
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = "Open RigLedger AI Hub",
+                                contentDescription = "Open Truck Ledger AI Hub",
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }

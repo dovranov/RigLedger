@@ -220,7 +220,7 @@ class FleetAiService {
     private val extractorSystemInstruction: Content by lazy {
         content {
             text(
-                "You are a precision trucking bookkeeping parser for RigLedger. " +
+                "You are a precision trucking bookkeeping parser for Truck Ledger. " +
                     "Extract commercial truck expense details accurately from receipt photos or short driver notes. " +
                     "Never invent numbers not present in the input. Leave optional numeric fields null if absent."
             )
@@ -230,7 +230,7 @@ class FleetAiService {
     private val documentAnalyzerSystemInstruction: Content by lazy {
         content {
             text(
-                "You are an expert commercial trucking document analyst for RigLedger. " +
+                "You are an expert commercial trucking document analyst for Truck Ledger. " +
                     "Analyze PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, and image files such as broker rate confirmations, " +
                     "carrier settlement sheets, diesel/shop invoices, and IFTA spreadsheets. " +
                     "Extract exact numbers and never fabricate dollar amounts, miles, or percentages not present in the file."
@@ -241,7 +241,7 @@ class FleetAiService {
     private val smartSearchSystemInstruction: Content by lazy {
         content {
             text(
-                "You are a semantic search and similarity matching engine for a commercial trucking ledger (RigLedger). " +
+                "You are a semantic search and similarity matching engine for a commercial trucking ledger (Truck Ledger). " +
                     "Match records by meaning, trucking synonyms, equipment/maintenance concepts, lanes/states, broker names, and financial intent — not just exact keywords. " +
                     "ONLY return recordId values that appear verbatim in the user's catalog. Rank highest relevance first."
             )
@@ -434,7 +434,7 @@ class FleetAiService {
                     }
                     text(
                         buildString {
-                            appendLine("Here is my live RigLedger fleet snapshot:")
+                            appendLine("Here is my live Truck Ledger fleet snapshot:")
                             appendLine(fleetContextSummary)
                             if (attachedDocument != null) {
                                 appendLine("Attached document in context: ${attachedDocument.fileName} (${attachedDocument.fileExtensionLabel})")
@@ -445,7 +445,7 @@ class FleetAiService {
             )
             add(
                 content("model") {
-                    text("Ready — I have your live RigLedger fleet data${if (attachedDocument != null) " and attached document" else ""}. How can I help?")
+                    text("Ready — I have your live Truck Ledger fleet data${if (attachedDocument != null) " and attached document" else ""}. How can I help?")
                 }
             )
             history.takeLast(14).forEach { msg ->

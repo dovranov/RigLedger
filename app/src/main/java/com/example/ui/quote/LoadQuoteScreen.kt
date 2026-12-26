@@ -375,7 +375,7 @@ fun LoadQuoteScreen(
                 "(${formatRpm(eval.targetCounterLoadedRpm)}/loaded mi). Let me know if that works!"
         }
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("RigLedger Load Quote", msg))
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Truck Ledger Load Quote", msg))
         onShowMessage(
             if (eval.verdict == LoadVerdict.ACCEPT) "Quote summary copied" else "Counter-offer message copied"
         )
@@ -558,7 +558,7 @@ fun LoadQuoteScreen(
                     onSelectTargetProfit = { targetProfitPerMile = it },
                     onResetToLive = {
                         resetToLiveProfile()
-                        onShowMessage("Synced to live RigLedger fleet averages")
+                        onShowMessage("Synced to live Truck Ledger fleet averages")
                     },
                 )
             }
@@ -1446,7 +1446,7 @@ private fun FleetCostAssumptionsCard(
                         )
                         Text(
                             text = if (profile.isLiveSynced) {
-                                "Auto-pulled from RigLedger (${formatCurrency(profile.monthlyFixedCents)}/mo · ${formatNumber(profile.estimatedMonthlyMiles)} mi/mo)"
+                                "Auto-pulled from Truck Ledger (${formatCurrency(profile.monthlyFixedCents)}/mo · ${formatNumber(profile.estimatedMonthlyMiles)} mi/mo)"
                             } else {
                                 "Solo owner-op baseline · Edit any value to override"
                             },

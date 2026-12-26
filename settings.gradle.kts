@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RigLedger"
+rootProject.name = "Truck Ledger"
 
 include(":app")

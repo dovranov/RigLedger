@@ -25,7 +25,7 @@ object TruckingCostExporter {
     private const val PAGE_HEIGHT = 792
     private const val MARGIN = 40f
 
-    fun buildTextSummary(result: TruckingCostResult, carrierName: String = "RigLedger Fleet"): String {
+    fun buildTextSummary(result: TruckingCostResult, carrierName: String = "Truck Ledger Fleet"): String {
         val p = result.profile
         return buildString {
             appendLine("$carrierName — Trucking Cost Per Mile (CPM) Sheet")
@@ -216,7 +216,7 @@ object TruckingCostExporter {
                 // Footer
                 canvas.drawLine(MARGIN, PAGE_HEIGHT - 42f, PAGE_WIDTH - MARGIN, PAGE_HEIGHT - 42f, dividerPaint)
                 canvas.drawText(
-                    "Prepared with RigLedger Trucking Cost Calculator · Est. Tax ${result.profile.estimatedTaxPercent.toInt()}% · ${String.format(Locale.US, "%.1f", result.profile.truckMpg)} MPG @ ${fmtRpm(result.profile.fuelPricePerGallon)}/gal",
+                    "Prepared with Truck Ledger Cost Calculator · Est. Tax ${result.profile.estimatedTaxPercent.toInt()}% · ${String.format(Locale.US, "%.1f", result.profile.truckMpg)} MPG @ ${fmtRpm(result.profile.fuelPricePerGallon)}/gal",
                     MARGIN,
                     PAGE_HEIGHT - 24f,
                     labelPaint,
