@@ -9,13 +9,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.configureAppCheck
 import com.example.auth.authStateFlow
+import com.example.data.ThemeAppearanceConfig
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferenceStore
 import com.example.ui.MainShell
@@ -34,9 +39,10 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         setContent {
             val themeStore = remember { ThemePreferenceStore(applicationContext) }
-            val themeMode by themeStore.themeModeFlow.collectAsStateWithLifecycle(
-                initialValue = ThemeMode.SYSTEM,
+            val themeAppearance by themeStore.themeAppearanceFlow.collectAsStateWithLifecycle(
+                initialValue = ThemeAppearanceConfig(),
             )
+            val themeMode = themeAppearance.themeMode
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> systemDark
@@ -45,13 +51,34 @@ class MainActivity : ComponentActivity() {
             }
             val scope = rememberCoroutineScope()
 
-            RigLedgerTheme(darkTheme = isDarkTheme) {
+            RigLedgerTheme(
+                darkTheme = isDarkTheme,
+                dynamicColor = themeAppearance.useDynamicColor,
+                appearance = themeAppearance,
+            ) {
                 RigLedgerApp(
+                    themeMode = themeMode,
+                    themeAppearance = themeAppearance,
                     isDarkTheme = isDarkTheme,
                     isUsingSystemTheme = themeMode == ThemeMode.SYSTEM,
+                    onSelectThemeMode = { mode ->
+                        scope.launch {
+                            themeStore.setThemeMode(mode)
+                        }
+                    },
                     onToggleDarkTheme = { darkEnabled ->
                         scope.launch {
                             themeStore.setDarkTheme(darkEnabled)
+                        }
+                    },
+                    onUpdateThemeAppearance = { updated ->
+                        scope.launch {
+                            themeStore.saveThemeAppearance(updated)
+                        }
+                    },
+                    onResetThemeAppearance = {
+                        scope.launch {
+                            themeStore.resetThemeAppearance()
                         }
                     },
                     onSyncSystemBars = { useDarkBars ->
@@ -76,9 +103,14 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun RigLedgerApp(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeAppearance: ThemeAppearanceConfig = ThemeAppearanceConfig(themeMode = themeMode),
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     isUsingSystemTheme: Boolean = true,
+    onSelectThemeMode: (ThemeMode) -> Unit = {},
     onToggleDarkTheme: (Boolean) -> Unit = {},
+    onUpdateThemeAppearance: (ThemeAppearanceConfig) -> Unit = {},
+    onResetThemeAppearance: () -> Unit = {},
     onSyncSystemBars: (Boolean) -> Unit = {},
     auth: FirebaseAuth = remember { Firebase.auth },
 ) {
@@ -86,23 +118,73 @@ fun RigLedgerApp(
     val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
 
-    // Sign-in hero uses a dark asphalt backdrop regardless of app theme; signed-in shell tracks isDarkTheme.
-    val useDarkSystemBars = if (user == null) true else isDarkTheme
+    var isDemoMode by rememberSaveable { mutableStateOf(false) }
+    var suppressAutoSignIn by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(user) {
+        if (user != null) {
+            isDemoMode = false
+            suppressAutoSignIn = false
+        }
+    }
+
+    // Sign-in hero uses a dark asphalt backdrop regardless of app theme; shell tracks isDarkTheme.
+    val useDarkSystemBars = if (user == null && !isDemoMode) true else isDarkTheme
     DisposableEffect(useDarkSystemBars) {
         onSyncSystemBars(useDarkSystemBars)
         onDispose {}
     }
 
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
-    } else {
-        key(user.uid) {
-            MainShell(
-                currentUser = user,
-                onSignedOut = {},
-                isDarkTheme = isDarkTheme,
-                isUsingSystemTheme = isUsingSystemTheme,
-                onToggleDarkTheme = onToggleDarkTheme,
+    when {
+        user != null -> {
+            key(user.uid) {
+                MainShell(
+                    currentUser = user,
+                    isDemoMode = false,
+                    onSignedOut = {
+                        suppressAutoSignIn = true
+                    },
+                    themeMode = themeMode,
+                    themeAppearance = themeAppearance,
+                    isDarkTheme = isDarkTheme,
+                    isUsingSystemTheme = isUsingSystemTheme,
+                    onSelectThemeMode = onSelectThemeMode,
+                    onToggleDarkTheme = onToggleDarkTheme,
+                    onUpdateThemeAppearance = onUpdateThemeAppearance,
+                    onResetThemeAppearance = onResetThemeAppearance,
+                )
+            }
+        }
+        isDemoMode -> {
+            key("demo_guest_session") {
+                MainShell(
+                    currentUser = null,
+                    isDemoMode = true,
+                    onSignedOut = {
+                        suppressAutoSignIn = true
+                        isDemoMode = false
+                    },
+                    themeMode = themeMode,
+                    themeAppearance = themeAppearance,
+                    isDarkTheme = isDarkTheme,
+                    isUsingSystemTheme = isUsingSystemTheme,
+                    onSelectThemeMode = onSelectThemeMode,
+                    onToggleDarkTheme = onToggleDarkTheme,
+                    onUpdateThemeAppearance = onUpdateThemeAppearance,
+                    onResetThemeAppearance = onResetThemeAppearance,
+                )
+            }
+        }
+        else -> {
+            AuthScreen(
+                onAuthSuccess = {
+                    isDemoMode = false
+                    suppressAutoSignIn = false
+                },
+                onContinueAsGuest = {
+                    isDemoMode = true
+                },
+                suppressAutoSignIn = suppressAutoSignIn,
             )
         }
     }

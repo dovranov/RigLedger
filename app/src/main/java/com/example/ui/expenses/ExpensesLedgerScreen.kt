@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,11 +24,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -39,6 +44,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +69,7 @@ import com.example.data.formatMonthLabel
 import com.example.ui.components.EmptyLedgerBanner
 import com.example.ui.components.ExpenseListCard
 import com.example.ui.components.MonthSelectorBar
+import com.example.ui.components.PeriodScopeHeaderLabel
 import com.example.ui.components.TruckFilterRow
 import com.example.ui.theme.AsphaltDeep
 import com.example.ui.theme.AsphaltElevated
@@ -92,6 +103,11 @@ fun ExpensesLedgerScreen(
     val hasActiveFilters = data.selectedCategories.isNotEmpty() ||
         data.selectedTruckId != null ||
         data.searchQuery.isNotBlank()
+    val activeFilterBadgeCount = data.selectedCategories.size +
+        if (data.selectedTruckId != null) 1 else 0
+    var filtersExpanded by rememberSaveable { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    val showFilterDrawer = filtersExpanded || activeFilterBadgeCount > 0
     val shareOfPeriodPct = if (data.periodTotalCents > 0L && hasActiveFilters) {
         ((filteredTotal.toDouble() / data.periodTotalCents.toDouble()) * 100.0).toInt().coerceIn(0, 100)
     } else {
@@ -125,9 +141,8 @@ fun ExpensesLedgerScreen(
             // Live Total Sum Calculation Hero Card
             item(key = "ledger_total_hero") {
                 ExpenseTotalSummaryCard(
-                    periodLabel = data.periodDisplayLabel.ifBlank {
-                        data.selectedMonthKey?.let { formatMonthLabel(it) } ?: "All Time"
-                    },
+                    periodMode = data.periodMode,
+                    activeMonthKey = data.activeMonthKey,
                     selectedCategories = data.selectedCategories,
                     filteredTotalCents = filteredTotal,
                     filteredCount = filteredCount,
@@ -138,149 +153,238 @@ fun ExpensesLedgerScreen(
                 )
             }
 
-            // Search bar
-            item(key = "ledger_search") {
-                OutlinedTextField(
-                    value = data.searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Search fuel, shop, vendor, state, notes…") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                        )
-                    },
-                    trailingIcon = {
-                        if (data.searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onSearchQueryChange("") },
-                                modifier = Modifier.testTag("clear_search_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.cd_clear_search),
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("expense_search_input"),
-                )
-            }
-
-            // Truck filter row
-            if (data.trucks.isNotEmpty()) {
-                item(key = "ledger_trucks") {
-                    TruckFilterRow(
-                        trucks = data.trucks,
-                        selectedTruckId = data.selectedTruckId,
-                        onSelectTruck = onSelectTruckFilter,
-                    )
-                }
-            }
-
-            // Multi-select Category Filter Chips with live counts
-            item(key = "ledger_categories") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Filter by Category",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (data.selectedCategories.isNotEmpty()) {
-                            Text(
-                                text = "${data.selectedCategories.size} selected",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
+            // Unified Search + Filters Toggle + Sort Dropdown
+            item(key = "ledger_controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = data.searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        placeholder = { Text("Search fuel, shop, vendor, state…") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
                             )
-                        }
-                    }
-
-                    Row(
+                        },
+                        trailingIcon = {
+                            if (data.searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { onSearchQueryChange("") },
+                                    modifier = Modifier.testTag("clear_search_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.cd_clear_search),
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .testTag("expense_search_input"),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         FilterChip(
-                            selected = data.selectedCategories.isEmpty(),
-                            onClick = { onToggleCategoryFilter(null) },
+                            selected = showFilterDrawer,
+                            onClick = { filtersExpanded = !filtersExpanded },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
                             label = {
                                 Text(
-                                    "${stringResource(R.string.all_categories)} (${data.periodExpenses.size})"
+                                    text = if (activeFilterBadgeCount > 0) {
+                                        "Filters ($activeFilterBadgeCount)"
+                                    } else {
+                                        "Filters"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             ),
-                            modifier = Modifier.testTag("filter_cat_all"),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("expense_filters_toggle"),
                         )
-                        ExpenseCategory.entries.forEach { cat ->
-                            val isSelected = cat in data.selectedCategories
-                            val catCount = data.periodExpenseCategoryCounts[cat] ?: 0
+
+                        Box {
                             FilterChip(
-                                selected = isSelected,
-                                onClick = { onToggleCategoryFilter(cat) },
+                                selected = data.expenseSortOrder != ExpenseSortOrder.NEWEST,
+                                onClick = { showSortMenu = true },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = cat.icon,
+                                        imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                        contentDescription = "Sort expenses",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ExpandMore,
                                         contentDescription = null,
-                                        tint = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            cat.accentColor
-                                        },
                                         modifier = Modifier.size(16.dp),
                                     )
                                 },
                                 label = {
                                     Text(
-                                        if (catCount > 0) "${cat.shortLabel} ($catCount)" else cat.shortLabel
+                                        text = data.expenseSortOrder.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                ),
-                                modifier = Modifier.testTag("filter_cat_${cat.name.lowercase()}"),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("expense_sort_dropdown"),
                             )
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                            ) {
+                                ExpenseSortOrder.entries.forEach { order ->
+                                    val selected = data.expenseSortOrder == order
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = order.label,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            showSortMenu = false
+                                            onSelectSortOrder(order)
+                                        },
+                                        modifier = Modifier.testTag("sort_expense_${order.name.lowercase()}"),
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.weight(1f))
+
+                        if (hasActiveFilters) {
+                            TextButton(
+                                onClick = {
+                                    onClearFilters()
+                                    filtersExpanded = false
+                                },
+                                modifier = Modifier.testTag("expense_inline_clear_filters"),
+                            ) {
+                                Text("Clear", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
-                }
-            }
 
-            // Sort order strip
-            item(key = "ledger_sort_row") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Sort,
-                        contentDescription = "Sort expenses",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    ExpenseSortOrder.entries.forEach { order ->
-                        FilterChip(
-                            selected = data.expenseSortOrder == order,
-                            onClick = { onSelectSortOrder(order) },
-                            label = { Text(order.label, style = MaterialTheme.typography.labelMedium) },
-                            modifier = Modifier.testTag("sort_expense_${order.name.lowercase()}"),
-                        )
+                    AnimatedVisibility(visible = showFilterDrawer) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant,
+                                    RoundedCornerShape(12.dp),
+                                ),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (data.trucks.size > 1 || data.selectedTruckId != null) {
+                                    TruckFilterRow(
+                                        trucks = data.trucks,
+                                        selectedTruckId = data.selectedTruckId,
+                                        onSelectTruck = onSelectTruckFilter,
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = data.selectedCategories.isEmpty(),
+                                        onClick = { onToggleCategoryFilter(null) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        label = {
+                                            Text(
+                                                "${stringResource(R.string.all_categories)} (${data.periodExpenses.size})"
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("filter_cat_all"),
+                                    )
+                                    ExpenseCategory.entries.forEach { cat ->
+                                        val isSelected = cat in data.selectedCategories
+                                        val catCount = data.periodExpenseCategoryCounts[cat] ?: 0
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = { onToggleCategoryFilter(cat) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = cat.icon,
+                                                    contentDescription = null,
+                                                    tint = if (isSelected) {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    } else {
+                                                        cat.accentColor
+                                                    },
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    if (catCount > 0) "${cat.shortLabel} ($catCount)" else cat.shortLabel
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("filter_cat_${cat.name.lowercase()}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -320,9 +424,10 @@ fun ExpensesLedgerScreen(
                     OutlinedButton(
                         onClick = onLoadMoreExpenses,
                         enabled = !data.isLoadingMoreExpenses,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .padding(top = 4.dp)
                             .testTag("expenses_load_more_button"),
                     ) {
@@ -351,7 +456,8 @@ fun ExpensesLedgerScreen(
 
 @Composable
 private fun ExpenseTotalSummaryCard(
-    periodLabel: String,
+    periodMode: LedgerPeriodMode,
+    activeMonthKey: String,
     selectedCategories: Set<ExpenseCategory>,
     filteredTotalCents: Long,
     filteredCount: Int,
@@ -360,23 +466,23 @@ private fun ExpenseTotalSummaryCard(
     hasActiveFilters: Boolean,
     onClearFilters: () -> Unit,
 ) {
-    val scopeSubtitle = when {
-        selectedCategories.isEmpty() -> "$periodLabel · All Categories"
-        selectedCategories.size == 1 -> "$periodLabel · ${selectedCategories.first().label}"
-        else -> "$periodLabel · ${selectedCategories.size} Categories Selected"
+    val scopeSuffix = when {
+        selectedCategories.isEmpty() -> "All Categories"
+        selectedCategories.size == 1 -> selectedCategories.first().label
+        else -> "${selectedCategories.size} Categories Selected"
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 Brush.linearGradient(
                     colors = listOf(AsphaltDeep, AsphaltSlate, AsphaltElevated)
                 )
             )
-            .border(1.dp, HighwayAmberBright.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
-            .padding(18.dp),
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .padding(16.dp),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -384,13 +490,14 @@ private fun ExpenseTotalSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = scopeSubtitle.uppercase(Locale.US),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = HighwayAmberBright,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                PeriodScopeHeaderLabel(
+                    periodMode = periodMode,
+                    activeMonthKey = activeMonthKey,
+                    scopeSuffix = scopeSuffix,
+                    accentColor = Color(0xFFB4C3D4),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("expenses_period_header"),
                 )
                 AnimatedVisibility(visible = hasActiveFilters) {
                     TextButton(
@@ -413,7 +520,7 @@ private fun ExpenseTotalSummaryCard(
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -426,6 +533,7 @@ private fun ExpenseTotalSummaryCard(
                         style = MaterialTheme.typography.headlineLarge.copy(
                             fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
                         ),
                         color = Color.White,
                         modifier = Modifier.testTag("ledger_filtered_total"),
@@ -442,14 +550,14 @@ private fun ExpenseTotalSummaryCard(
                                 append(" · $shareOfPeriodPct% of period")
                             }
                         },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = Color(0xFFB4C3D4),
                     )
                 }
 
                 if (shareOfPeriodPct != null) {
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(8.dp),
                         color = HighwayAmberBright.copy(alpha = 0.18f),
                     ) {
                         Text(
@@ -457,6 +565,7 @@ private fun ExpenseTotalSummaryCard(
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = MonoFontFamily,
                                 fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
                             ),
                             color = HighwayAmberBright,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

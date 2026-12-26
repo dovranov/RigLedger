@@ -31,12 +31,13 @@ const val MAX_BILLS_LIMIT = 100L
 const val MAX_MAINTENANCE_LIMIT = 200L
 const val MAX_COMPLIANCE_DOCS_LIMIT = 200L
 const val MAX_DRIVER_SETTLEMENTS_LIMIT = 200L
+const val MAX_DVIR_INSPECTIONS_LIMIT = 200L
 private const val MAX_BATCH_OPS = 450
 
 class FleetRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
-) {
+) : FleetDataSource {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -84,6 +85,12 @@ class FleetRepository(
     private fun driverSettlementsRef(uid: String) =
         db.collection("users").document(uid).collection("driver_settlements")
 
+    private fun driverProfilesRef(uid: String) =
+        db.collection("users").document(uid).collection("driver_profiles")
+
+    private fun dvirInspectionsRef(uid: String) =
+        db.collection("users").document(uid).collection("dvir_inspections")
+
     private suspend fun commitInBatches(operations: List<(WriteBatch) -> Unit>) {
         if (operations.isEmpty()) return
         operations.chunked(MAX_BATCH_OPS).forEach { chunk ->
@@ -95,7 +102,7 @@ class FleetRepository(
 
     // --- REALTIME OBSERVATION FLOWS (BOUNDED & WINDOWED) ---
 
-    fun observeTrucks(userId: String): Flow<List<Truck>> = flow {
+    override fun observeTrucks(userId: String): Flow<List<Truck>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/trucks"
         emitAll(
@@ -115,10 +122,10 @@ class FleetRepository(
         )
     }.flowOn(Dispatchers.Default)
 
-    fun observeExpenses(
+    override fun observeExpenses(
         userId: String,
-        minDateMillis: Long? = null,
-        limit: Long = LEDGER_PAGE_SIZE,
+        minDateMillis: Long?,
+        limit: Long,
     ): Flow<List<Expense>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/expenses"
@@ -151,11 +158,11 @@ class FleetRepository(
      * Cursor-based pagination for loading older expense pages on demand without re-reading
      * documents already streamed by [observeExpenses].
      */
-    suspend fun fetchOlderExpensesPage(
+    override suspend fun fetchOlderExpensesPage(
         userId: String,
         lastExpenseDateMillis: Long,
-        minDateMillis: Long? = null,
-        pageSize: Long = LEDGER_PAGE_SIZE,
+        minDateMillis: Long?,
+        pageSize: Long,
     ): Result<List<Expense>> {
         val path = "users/$userId/expenses"
         return try {
@@ -188,7 +195,7 @@ class FleetRepository(
      * Lazy single-document fetch for a receipt photo stored in expense_receipts/{expenseId}.
      * Avoids downloading heavy Base64 strings during normal ledger listing.
      */
-    suspend fun getExpenseReceipt(userId: String, expenseId: String): Result<String?> {
+    override suspend fun getExpenseReceipt(userId: String, expenseId: String): Result<String?> {
         var path = "users/$userId/expense_receipts/$expenseId"
         return try {
             val uid = requireUserId(userId)
@@ -210,7 +217,7 @@ class FleetRepository(
         }
     }
 
-    fun observeRecurringBills(userId: String): Flow<List<RecurringBill>> = flow {
+    override fun observeRecurringBills(userId: String): Flow<List<RecurringBill>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/recurring_bills"
         emitAll(
@@ -230,10 +237,10 @@ class FleetRepository(
         )
     }.flowOn(Dispatchers.Default)
 
-    fun observeEarnings(
+    override fun observeEarnings(
         userId: String,
-        minDateMillis: Long? = null,
-        limit: Long = LEDGER_PAGE_SIZE,
+        minDateMillis: Long?,
+        limit: Long,
     ): Flow<List<Earning>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/earnings"
@@ -265,11 +272,11 @@ class FleetRepository(
     /**
      * Cursor-based pagination for loading older earnings/loads on demand.
      */
-    suspend fun fetchOlderEarningsPage(
+    override suspend fun fetchOlderEarningsPage(
         userId: String,
         lastEarningDateMillis: Long,
-        minDateMillis: Long? = null,
-        pageSize: Long = LEDGER_PAGE_SIZE,
+        minDateMillis: Long?,
+        pageSize: Long,
     ): Result<List<Earning>> {
         val path = "users/$userId/earnings"
         return try {
@@ -298,7 +305,7 @@ class FleetRepository(
         }
     }
 
-    fun observeMaintenanceItems(userId: String): Flow<List<MaintenanceItem>> = flow {
+    override fun observeMaintenanceItems(userId: String): Flow<List<MaintenanceItem>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/maintenance_items"
         emitAll(
@@ -318,7 +325,7 @@ class FleetRepository(
         )
     }.flowOn(Dispatchers.Default)
 
-    fun observeFinancialGoalState(userId: String): Flow<Pair<FinancialGoal, Boolean>> = flow {
+    override fun observeFinancialGoalState(userId: String): Flow<Pair<FinancialGoal, Boolean>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/financial_goals/$DEFAULT_FINANCIAL_GOAL_DOC_ID"
         emitAll(
@@ -346,7 +353,7 @@ class FleetRepository(
     fun observeFinancialGoal(userId: String): Flow<FinancialGoal> =
         observeFinancialGoalState(userId).map { it.first }
 
-    fun observeComplianceDocs(userId: String): Flow<List<ComplianceDoc>> = flow {
+    override fun observeComplianceDocs(userId: String): Flow<List<ComplianceDoc>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/compliance_docs"
         emitAll(
@@ -370,7 +377,7 @@ class FleetRepository(
      * Lazy single-document fetch for a cab-card / DOT document photo stored in
      * compliance_doc_photos/{docId} so list queries remain lightweight.
      */
-    suspend fun getComplianceDocPhoto(userId: String, docId: String): Result<String?> {
+    override suspend fun getComplianceDocPhoto(userId: String, docId: String): Result<String?> {
         var path = "users/$userId/compliance_doc_photos/$docId"
         return try {
             val uid = requireUserId(userId)
@@ -392,7 +399,7 @@ class FleetRepository(
         }
     }
 
-    fun observeDriverSettlements(userId: String): Flow<List<DriverSettlement>> = flow {
+    override fun observeDriverSettlements(userId: String): Flow<List<DriverSettlement>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/driver_settlements"
         emitAll(
@@ -403,6 +410,52 @@ class FleetRepository(
                 .map { snapshot ->
                     snapshot.toObjects(
                         DriverSettlement::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    )
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, uid, path)
+                    throw error
+                }
+        )
+    }.flowOn(Dispatchers.Default)
+
+    override fun observeDriverProfileState(userId: String): Flow<Pair<DriverProfile, Boolean>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/driver_profiles/$DEFAULT_DRIVER_PROFILE_DOC_ID"
+        emitAll(
+            driverProfilesRef(uid)
+                .document(DEFAULT_DRIVER_PROFILE_DOC_ID)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        val profile = snapshot.toObject(
+                            DriverProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        ) ?: DriverProfile(userId = uid)
+                        profile to true
+                    } else {
+                        DriverProfile(userId = uid) to false
+                    }
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(error, uid, path)
+                    throw error
+                }
+        )
+    }.flowOn(Dispatchers.Default)
+
+    override fun observeDvirInspections(userId: String): Flow<List<DvirInspection>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/dvir_inspections"
+        emitAll(
+            dvirInspectionsRef(uid)
+                .orderBy("inspectionDateMillis", Query.Direction.DESCENDING)
+                .limit(MAX_DVIR_INSPECTIONS_LIMIT)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        DvirInspection::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
                     )
                 }
@@ -426,7 +479,7 @@ class FleetRepository(
 
     // --- TRUCK MUTATIONS ---
 
-    suspend fun addTruck(userId: String, truck: Truck): Result<String> {
+    override suspend fun addTruck(userId: String, truck: Truck): Result<String> {
         var path = "users/$userId/trucks"
         return try {
             val uid = requireUserId(userId)
@@ -485,14 +538,15 @@ class FleetRepository(
         )
     }
 
-    suspend fun updateTruck(
+    override suspend fun updateTruck(
         userId: String,
         truck: Truck,
-        previousName: String? = null,
-        linkedBillIds: List<String> = emptyList(),
-        linkedMaintenanceIds: List<String> = emptyList(),
-        linkedComplianceDocIds: List<String> = emptyList(),
-        linkedSettlementIds: List<String> = emptyList(),
+        previousName: String?,
+        linkedBillIds: List<String>,
+        linkedMaintenanceIds: List<String>,
+        linkedComplianceDocIds: List<String>,
+        linkedSettlementIds: List<String>,
+        linkedDvirIds: List<String>,
     ): Result<Unit> {
         var path = "users/$userId/trucks/${truck.id}"
         return try {
@@ -511,7 +565,8 @@ class FleetRepository(
                     linkedBillIds.isNotEmpty() ||
                         linkedMaintenanceIds.isNotEmpty() ||
                         linkedComplianceDocIds.isNotEmpty() ||
-                        linkedSettlementIds.isNotEmpty()
+                        linkedSettlementIds.isNotEmpty() ||
+                        linkedDvirIds.isNotEmpty()
                     )
             ) {
                 val ops = mutableListOf<(WriteBatch) -> Unit>()
@@ -532,6 +587,9 @@ class FleetRepository(
                 linkedSettlementIds.forEach { settlementId ->
                     ops += { batch -> batch.update(driverSettlementsRef(uid).document(settlementId), renamePayload) }
                 }
+                linkedDvirIds.forEach { dvirId ->
+                    ops += { batch -> batch.update(dvirInspectionsRef(uid).document(dvirId), renamePayload) }
+                }
                 commitInBatches(ops)
             } else {
                 docRef.update(updates).await()
@@ -545,7 +603,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateTruckOdometer(userId: String, truckId: String, odometerMiles: Long): Result<Unit> {
+    override suspend fun updateTruckOdometer(userId: String, truckId: String, odometerMiles: Long): Result<Unit> {
         var path = "users/$userId/trucks/$truckId"
         return try {
             val uid = requireUserId(userId)
@@ -568,13 +626,14 @@ class FleetRepository(
         }
     }
 
-    suspend fun deleteTruck(
+    override suspend fun deleteTruck(
         userId: String,
         truckId: String,
-        linkedBillIds: List<String> = emptyList(),
-        linkedMaintenanceIds: List<String> = emptyList(),
-        linkedComplianceDocIds: List<String> = emptyList(),
-        linkedSettlementIds: List<String> = emptyList(),
+        linkedBillIds: List<String>,
+        linkedMaintenanceIds: List<String>,
+        linkedComplianceDocIds: List<String>,
+        linkedSettlementIds: List<String>,
+        linkedDvirIds: List<String>,
     ): Result<Unit> {
         var path = "users/$userId/trucks/$truckId"
         return try {
@@ -600,6 +659,9 @@ class FleetRepository(
             }
             linkedSettlementIds.forEach { settlementId ->
                 ops += { batch -> batch.update(driverSettlementsRef(uid).document(settlementId), reassignPayload) }
+            }
+            linkedDvirIds.forEach { dvirId ->
+                ops += { batch -> batch.update(dvirInspectionsRef(uid).document(dvirId), reassignPayload) }
             }
             ops += { batch -> batch.delete(docRef) }
             commitInBatches(ops)
@@ -653,10 +715,10 @@ class FleetRepository(
 
     // --- EXPENSE MUTATIONS (ATOMIC BATCHES + LAZY RECEIPT SUBCOLLECTION) ---
 
-    suspend fun addExpense(
+    override suspend fun addExpense(
         userId: String,
         expense: Expense,
-        currentTruckOdometer: Long? = null,
+        currentTruckOdometer: Long?,
     ): Result<String> {
         var path = "users/$userId/expenses"
         return try {
@@ -709,11 +771,11 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateExpense(
+    override suspend fun updateExpense(
         userId: String,
         expense: Expense,
-        currentTruckOdometer: Long? = null,
-        receiptUpdated: Boolean = true,
+        currentTruckOdometer: Long?,
+        receiptUpdated: Boolean,
     ): Result<Unit> {
         var path = "users/$userId/expenses/${expense.id}"
         return try {
@@ -777,7 +839,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun deleteExpense(userId: String, expenseId: String): Result<Unit> {
+    override suspend fun deleteExpense(userId: String, expenseId: String): Result<Unit> {
         var path = "users/$userId/expenses/$expenseId"
         return try {
             val uid = requireUserId(userId)
@@ -797,7 +859,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun attachExpenseReceipt(
+    override suspend fun attachExpenseReceipt(
         userId: String,
         expenseId: String,
         receiptPhotoBase64: String?,
@@ -887,6 +949,7 @@ class FleetRepository(
             "gallons" to expense.gallons?.takeIf { it > 0.0 && it <= 10_000.0 },
             "odometerMiles" to expense.odometerMiles?.takeIf { it in 0L..5_000_000L },
             "stateCode" to expense.stateCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
+            "fuelCardProgram" to expense.fuelCardProgram?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
             "hasReceipt" to expense.hasReceipt,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
@@ -914,6 +977,7 @@ class FleetRepository(
             "gallons" to expense.gallons?.takeIf { it > 0.0 && it <= 10_000.0 },
             "odometerMiles" to expense.odometerMiles?.takeIf { it in 0L..5_000_000L },
             "stateCode" to expense.stateCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
+            "fuelCardProgram" to expense.fuelCardProgram?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
             "hasReceipt" to expense.hasReceipt,
             "updatedAt" to FieldValue.serverTimestamp(),
         )
@@ -929,7 +993,7 @@ class FleetRepository(
 
     // --- RECURRING BILLS MUTATIONS ---
 
-    suspend fun addRecurringBill(userId: String, bill: RecurringBill): Result<String> {
+    override suspend fun addRecurringBill(userId: String, bill: RecurringBill): Result<String> {
         var path = "users/$userId/recurring_bills"
         return try {
             val uid = requireUserId(userId)
@@ -968,7 +1032,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateRecurringBill(userId: String, bill: RecurringBill): Result<Unit> {
+    override suspend fun updateRecurringBill(userId: String, bill: RecurringBill): Result<Unit> {
         var path = "users/$userId/recurring_bills/${bill.id}"
         return try {
             val uid = requireUserId(userId)
@@ -1005,7 +1069,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun deleteRecurringBill(userId: String, billId: String): Result<Unit> {
+    override suspend fun deleteRecurringBill(userId: String, billId: String): Result<Unit> {
         var path = "users/$userId/recurring_bills/$billId"
         return try {
             val uid = requireUserId(userId)
@@ -1026,7 +1090,7 @@ class FleetRepository(
      * Logs a recurring bill as a real expense entry for the current date and marks the bill paid
      * for [monthKey] in an atomic WriteBatch.
      */
-    suspend fun logBillAsPaid(
+    override suspend fun logBillAsPaid(
         userId: String,
         bill: RecurringBill,
         monthKey: String,
@@ -1079,7 +1143,7 @@ class FleetRepository(
 
     // --- EARNINGS MUTATIONS ---
 
-    suspend fun addEarning(userId: String, earning: Earning): Result<String> {
+    override suspend fun addEarning(userId: String, earning: Earning): Result<String> {
         var path = "users/$userId/earnings"
         return try {
             val uid = requireUserId(userId)
@@ -1098,7 +1162,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateEarning(userId: String, earning: Earning): Result<Unit> {
+    override suspend fun updateEarning(userId: String, earning: Earning): Result<Unit> {
         var path = "users/$userId/earnings/${earning.id}"
         return try {
             val uid = requireUserId(userId)
@@ -1116,7 +1180,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateEarningStatus(
+    override suspend fun updateEarningStatus(
         userId: String,
         earningId: String,
         status: SettlementStatus,
@@ -1142,7 +1206,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun markEarningsPaidBatch(
+    override suspend fun markEarningsPaidBatch(
         userId: String,
         earningIds: List<String>,
     ): Result<Int> {
@@ -1172,7 +1236,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun deleteEarning(userId: String, earningId: String): Result<Unit> {
+    override suspend fun deleteEarning(userId: String, earningId: String): Result<Unit> {
         var path = "users/$userId/earnings/$earningId"
         return try {
             val uid = requireUserId(userId)
@@ -1256,7 +1320,7 @@ class FleetRepository(
 
     // --- PREVENTIVE MAINTENANCE & DOT COMPLIANCE MUTATIONS ---
 
-    suspend fun addMaintenanceItem(userId: String, item: MaintenanceItem): Result<String> {
+    override suspend fun addMaintenanceItem(userId: String, item: MaintenanceItem): Result<String> {
         var path = "users/$userId/maintenance_items"
         return try {
             val uid = requireUserId(userId)
@@ -1273,7 +1337,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun addMaintenanceItemsBatch(userId: String, items: List<MaintenanceItem>): Result<Int> {
+    override suspend fun addMaintenanceItemsBatch(userId: String, items: List<MaintenanceItem>): Result<Int> {
         val path = "users/$userId/maintenance_items"
         return try {
             val uid = requireUserId(userId)
@@ -1295,7 +1359,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateMaintenanceItem(userId: String, item: MaintenanceItem): Result<Unit> {
+    override suspend fun updateMaintenanceItem(userId: String, item: MaintenanceItem): Result<Unit> {
         var path = "users/$userId/maintenance_items/${item.id}"
         return try {
             val uid = requireUserId(userId)
@@ -1313,7 +1377,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun deleteMaintenanceItem(userId: String, itemId: String): Result<Unit> {
+    override suspend fun deleteMaintenanceItem(userId: String, itemId: String): Result<Unit> {
         var path = "users/$userId/maintenance_items/$itemId"
         return try {
             val uid = requireUserId(userId)
@@ -1334,7 +1398,7 @@ class FleetRepository(
      * Marks a PM or DOT compliance item completed, advances its next due odometer/date,
      * optionally records a linked Expense in the ledger, and advances the truck's odometer if higher.
      */
-    suspend fun completeMaintenanceItem(
+    override suspend fun completeMaintenanceItem(
         userId: String,
         item: MaintenanceItem,
         serviceDateMillis: Long,
@@ -1524,10 +1588,10 @@ class FleetRepository(
 
     // --- PROFIT RESERVES, TAX BUCKETS & WEEKLY GOALS MUTATIONS ---
 
-    suspend fun saveFinancialGoal(
+    override suspend fun saveFinancialGoal(
         userId: String,
         goal: FinancialGoal,
-        documentExists: Boolean? = null,
+        documentExists: Boolean?,
     ): Result<Unit> {
         var path = "users/$userId/financial_goals/$DEFAULT_FINANCIAL_GOAL_DOC_ID"
         return try {
@@ -1562,13 +1626,13 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateReserveBalances(
+    override suspend fun updateReserveBalances(
         userId: String,
         currentGoal: FinancialGoal,
         taxSavedCents: Long,
         maintenanceSavedCents: Long,
         emergencySavedCents: Long,
-        documentExists: Boolean? = null,
+        documentExists: Boolean?,
     ): Result<Unit> {
         var path = "users/$userId/financial_goals/$DEFAULT_FINANCIAL_GOAL_DOC_ID"
         return try {
@@ -1684,10 +1748,10 @@ class FleetRepository(
 
     // --- DOT COMPLIANCE & CAB-CARD VAULT MUTATIONS ---
 
-    suspend fun addComplianceDoc(
+    override suspend fun addComplianceDoc(
         userId: String,
         doc: ComplianceDoc,
-        photoBase64: String? = null,
+        photoBase64: String?,
     ): Result<String> {
         var path = "users/$userId/compliance_docs"
         return try {
@@ -1717,7 +1781,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun addComplianceDocsBatch(
+    override suspend fun addComplianceDocsBatch(
         userId: String,
         docs: List<ComplianceDoc>,
     ): Result<Int> {
@@ -1743,11 +1807,11 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateComplianceDoc(
+    override suspend fun updateComplianceDoc(
         userId: String,
         doc: ComplianceDoc,
-        photoBase64: String? = null,
-        photoModified: Boolean = false,
+        photoBase64: String?,
+        photoModified: Boolean,
     ): Result<Unit> {
         var path = "users/$userId/compliance_docs/${doc.id}"
         return try {
@@ -1781,7 +1845,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun attachComplianceDocPhoto(
+    override suspend fun attachComplianceDocPhoto(
         userId: String,
         docId: String,
         photoBase64: String?,
@@ -1823,7 +1887,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun deleteComplianceDoc(userId: String, docId: String): Result<Unit> {
+    override suspend fun deleteComplianceDoc(userId: String, docId: String): Result<Unit> {
         var path = "users/$userId/compliance_docs/$docId"
         return try {
             val uid = requireUserId(userId)
@@ -1916,7 +1980,7 @@ class FleetRepository(
 
     // --- WEEKLY DRIVER SETTLEMENT & PAY STUB MUTATIONS ---
 
-    suspend fun addDriverSettlement(userId: String, settlement: DriverSettlement): Result<String> {
+    override suspend fun addDriverSettlement(userId: String, settlement: DriverSettlement): Result<String> {
         var path = "users/$userId/driver_settlements"
         return try {
             val uid = requireUserId(userId)
@@ -1933,7 +1997,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateDriverSettlement(userId: String, settlement: DriverSettlement): Result<Unit> {
+    override suspend fun updateDriverSettlement(userId: String, settlement: DriverSettlement): Result<Unit> {
         var path = "users/$userId/driver_settlements/${settlement.id}"
         return try {
             val uid = requireUserId(userId)
@@ -1951,7 +2015,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun updateDriverSettlementStatus(
+    override suspend fun updateDriverSettlementStatus(
         userId: String,
         settlementId: String,
         status: DriverSettlementStatus,
@@ -1977,7 +2041,7 @@ class FleetRepository(
         }
     }
 
-    suspend fun deleteDriverSettlement(userId: String, settlementId: String): Result<Unit> {
+    override suspend fun deleteDriverSettlement(userId: String, settlementId: String): Result<Unit> {
         var path = "users/$userId/driver_settlements/$settlementId"
         return try {
             val uid = requireUserId(userId)
@@ -2117,6 +2181,365 @@ class FleetRepository(
             "status" to settlement.status,
             "paymentMethod" to settlement.paymentMethod,
             "notes" to settlement.notes,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        val result = mutableMapOf<String, Any>()
+        raw.forEach { (k, v) ->
+            result[k] = v ?: FieldValue.delete()
+        }
+        return result
+    }
+
+    // --- DRIVER PROFILE (SINGLETON) ---
+
+    override suspend fun saveDriverProfile(
+        userId: String,
+        profile: DriverProfile,
+        documentExists: Boolean?,
+    ): Result<Unit> {
+        var path = "users/$userId/driver_profiles/$DEFAULT_DRIVER_PROFILE_DOC_ID"
+        return try {
+            val uid = requireUserId(userId)
+            val validated = sanitizeDriverProfile(uid, profile)
+            val docRef = driverProfilesRef(uid).document(DEFAULT_DRIVER_PROFILE_DOC_ID)
+            path = docRef.path
+            val exists = if (documentExists == true || profile.createdAt != null) {
+                true
+            } else {
+                docRef.get().await().exists()
+            }
+            if (exists) {
+                try {
+                    docRef.update(buildDriverProfileUpdateMap(validated)).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                        docRef.set(buildDriverProfileCreateMap(uid, validated)).await()
+                    } else {
+                        throw e
+                    }
+                }
+            } else {
+                docRef.set(buildDriverProfileCreateMap(uid, validated)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun sanitizeDriverProfile(uid: String, profile: DriverProfile): DriverProfile {
+        val cleanName = profile.fullName.trim().take(80)
+        require(cleanName.isNotEmpty()) { "Driver full name is required." }
+        val cleanPhoto = profile.photoBase64?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPhoto != null) {
+            require(cleanPhoto.length <= MAX_PROFILE_AVATAR_BASE64_LENGTH) {
+                "Profile photo is too large. Please pick a smaller image."
+            }
+        }
+        return profile.copy(
+            id = DEFAULT_DRIVER_PROFILE_DOC_ID,
+            userId = uid,
+            fullName = cleanName,
+            handleOrNickname = profile.handleOrNickname?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
+            phone = profile.phone?.trim()?.takeIf { it.isNotEmpty() }?.take(32),
+            email = profile.email?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            companyName = profile.companyName?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            mcNumber = profile.mcNumber?.trim()?.takeIf { it.isNotEmpty() }?.take(24),
+            dotNumber = profile.dotNumber?.trim()?.takeIf { it.isNotEmpty() }?.take(24),
+            cdlNumber = profile.cdlNumber?.trim()?.takeIf { it.isNotEmpty() }?.take(32),
+            cdlClass = CdlClass.fromRaw(profile.cdlClass).name,
+            cdlState = profile.cdlState?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.take(10),
+            cdlEndorsements = profile.cdlEndorsements?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
+            cdlExpirationMillis = profile.cdlExpirationMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            medicalCardExpirationMillis = profile.medicalCardExpirationMillis?.takeIf { it in 1L..4_102_444_800_000L },
+            homeBaseCityState = profile.homeBaseCityState?.trim()?.takeIf { it.isNotEmpty() }?.take(60),
+            yearsExperience = profile.yearsExperience?.coerceIn(0, 70),
+            emergencyContactName = profile.emergencyContactName?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            emergencyContactPhone = profile.emergencyContactPhone?.trim()?.takeIf { it.isNotEmpty() }?.take(32),
+            bioOrNotes = profile.bioOrNotes?.trim()?.takeIf { it.isNotEmpty() }?.take(400),
+            photoBase64 = cleanPhoto,
+        )
+    }
+
+    private fun buildDriverProfileCreateMap(uid: String, profile: DriverProfile): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "userId" to uid,
+            "fullName" to profile.fullName,
+            "handleOrNickname" to profile.handleOrNickname,
+            "phone" to profile.phone,
+            "email" to profile.email,
+            "companyName" to profile.companyName,
+            "mcNumber" to profile.mcNumber,
+            "dotNumber" to profile.dotNumber,
+            "cdlNumber" to profile.cdlNumber,
+            "cdlClass" to profile.cdlClass,
+            "cdlState" to profile.cdlState,
+            "cdlEndorsements" to profile.cdlEndorsements,
+            "cdlExpirationMillis" to profile.cdlExpirationMillis,
+            "medicalCardExpirationMillis" to profile.medicalCardExpirationMillis,
+            "homeBaseCityState" to profile.homeBaseCityState,
+            "yearsExperience" to profile.yearsExperience,
+            "emergencyContactName" to profile.emergencyContactName,
+            "emergencyContactPhone" to profile.emergencyContactPhone,
+            "bioOrNotes" to profile.bioOrNotes,
+            "photoBase64" to profile.photoBase64,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    private fun buildDriverProfileUpdateMap(profile: DriverProfile): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "fullName" to profile.fullName,
+            "handleOrNickname" to profile.handleOrNickname,
+            "phone" to profile.phone,
+            "email" to profile.email,
+            "companyName" to profile.companyName,
+            "mcNumber" to profile.mcNumber,
+            "dotNumber" to profile.dotNumber,
+            "cdlNumber" to profile.cdlNumber,
+            "cdlClass" to profile.cdlClass,
+            "cdlState" to profile.cdlState,
+            "cdlEndorsements" to profile.cdlEndorsements,
+            "cdlExpirationMillis" to profile.cdlExpirationMillis,
+            "medicalCardExpirationMillis" to profile.medicalCardExpirationMillis,
+            "homeBaseCityState" to profile.homeBaseCityState,
+            "yearsExperience" to profile.yearsExperience,
+            "emergencyContactName" to profile.emergencyContactName,
+            "emergencyContactPhone" to profile.emergencyContactPhone,
+            "bioOrNotes" to profile.bioOrNotes,
+            "photoBase64" to profile.photoBase64,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        val result = mutableMapOf<String, Any>()
+        raw.forEach { (k, v) ->
+            result[k] = v ?: FieldValue.delete()
+        }
+        return result
+    }
+
+    // --- DVIR INSPECTIONS (FMCSA 49 CFR 396.11) ---
+
+    override suspend fun addDvirInspection(
+        userId: String,
+        inspection: DvirInspection,
+        currentTruckOdometer: Long?,
+    ): Result<String> {
+        var path = "users/$userId/dvir_inspections"
+        return try {
+            val uid = requireUserId(userId)
+            val clean = sanitizeDvirInspection(uid, inspection)
+            val docRef = dvirInspectionsRef(uid).document()
+            path = docRef.path
+
+            val shouldUpdateTruckOdo = if (clean.truckId != FLEET_GENERAL_TRUCK_ID && clean.odometerMiles > 0L) {
+                val existingOdo = currentTruckOdometer ?: run {
+                    val truckSnap = trucksRef(uid).document(clean.truckId).get().await()
+                    if (truckSnap.exists()) truckSnap.getLong("odometerMiles") ?: 0L else Long.MAX_VALUE
+                }
+                clean.odometerMiles > existingOdo
+            } else {
+                false
+            }
+
+            val batch = db.batch()
+            batch.set(docRef, buildDvirCreateMap(uid, clean))
+            if (shouldUpdateTruckOdo) {
+                batch.update(
+                    trucksRef(uid).document(clean.truckId),
+                    mapOf(
+                        "odometerMiles" to clean.odometerMiles,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+            batch.commit().await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateDvirInspection(
+        userId: String,
+        inspection: DvirInspection,
+    ): Result<Unit> {
+        var path = "users/$userId/dvir_inspections/${inspection.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(inspection.id.isNotBlank()) { "DVIR ID is required for update." }
+            val clean = sanitizeDvirInspection(uid, inspection)
+            val docRef = dvirInspectionsRef(uid).document(inspection.id)
+            path = docRef.path
+            docRef.update(buildDvirUpdateMap(clean)).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun markDvirDefectsCorrected(
+        userId: String,
+        inspectionId: String,
+        correctiveActionNotes: String,
+        mechanicSignOff: String,
+    ): Result<Unit> {
+        var path = "users/$userId/dvir_inspections/$inspectionId"
+        return try {
+            val uid = requireUserId(userId)
+            require(inspectionId.isNotBlank()) { "DVIR ID is required." }
+            val cleanNotes = correctiveActionNotes.trim().take(500)
+            val cleanMechanic = mechanicSignOff.trim().take(80)
+            require(cleanNotes.isNotEmpty()) { "Please enter corrective repair notes." }
+            require(cleanMechanic.isNotEmpty()) { "Mechanic or driver sign-off name is required." }
+
+            val docRef = dvirInspectionsRef(uid).document(inspectionId)
+            path = docRef.path
+            docRef.update(
+                mapOf(
+                    "status" to DvirStatus.DEFECTS_CORRECTED.name,
+                    "outOfServiceDefect" to false,
+                    "correctiveActionNotes" to cleanNotes,
+                    "mechanicSignOff" to cleanMechanic,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteDvirInspection(
+        userId: String,
+        inspectionId: String,
+    ): Result<Unit> {
+        var path = "users/$userId/dvir_inspections/$inspectionId"
+        return try {
+            val uid = requireUserId(userId)
+            require(inspectionId.isNotBlank()) { "DVIR ID is required." }
+            val docRef = dvirInspectionsRef(uid).document(inspectionId)
+            path = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun sanitizeDvirInspection(uid: String, inspection: DvirInspection): DvirInspection {
+        val cleanTruckId = inspection.truckId.trim().ifEmpty { FLEET_GENERAL_TRUCK_ID }
+        val cleanTruckName = inspection.truckName.trim().ifEmpty { FLEET_GENERAL_TRUCK_NAME }.take(60)
+        val cleanDriver = inspection.driverName.trim().ifEmpty { "Driver" }.take(80)
+        require(inspection.odometerMiles in 0L..5_000_000L) {
+            "Odometer must be between 0 and 5,000,000 miles."
+        }
+        require(inspection.inspectionDateMillis in 1L..4_102_444_800_000L) {
+            "Inspection date is invalid."
+        }
+        val cleanChecked = inspection.checkedItemIds
+            .map { it.trim().take(48) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(25)
+        val cleanDefects = inspection.defectItemIds
+            .map { it.trim().take(48) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(25)
+        val resolvedStatus = when {
+            cleanDefects.isEmpty() -> DvirStatus.SATISFACTORY
+            inspection.statusEnum == DvirStatus.DEFECTS_CORRECTED -> DvirStatus.DEFECTS_CORRECTED
+            else -> DvirStatus.DEFECTS_NOTED
+        }
+        val hasOos = resolvedStatus == DvirStatus.DEFECTS_NOTED && (
+            inspection.outOfServiceDefect || cleanDefects.any { id ->
+                DvirChecklistCatalog.itemById(id)?.outOfServiceRisk == true
+            }
+            )
+        return inspection.copy(
+            userId = uid,
+            truckId = cleanTruckId,
+            truckName = cleanTruckName,
+            inspectionType = DvirInspectionType.fromRaw(inspection.inspectionType).name,
+            vehiclePreset = DvirVehiclePreset.fromRaw(inspection.vehiclePreset).name,
+            odometerMiles = inspection.odometerMiles,
+            trailerNumber = inspection.trailerNumber?.trim()?.takeIf { it.isNotEmpty() }?.take(32),
+            locationLabel = inspection.locationLabel?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+            driverName = cleanDriver,
+            checkedItemIds = cleanChecked,
+            defectItemIds = cleanDefects,
+            outOfServiceDefect = hasOos,
+            status = resolvedStatus.name,
+            defectNotes = inspection.defectNotes?.trim()?.takeIf { it.isNotEmpty() }?.take(500),
+            correctiveActionNotes = inspection.correctiveActionNotes?.trim()?.takeIf { it.isNotEmpty() }?.take(500),
+            mechanicSignOff = inspection.mechanicSignOff?.trim()?.takeIf { it.isNotEmpty() }?.take(80),
+        )
+    }
+
+    private fun buildDvirCreateMap(uid: String, dvir: DvirInspection): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "userId" to uid,
+            "truckId" to dvir.truckId,
+            "truckName" to dvir.truckName,
+            "inspectionType" to dvir.inspectionType,
+            "vehiclePreset" to dvir.vehiclePreset,
+            "inspectionDateMillis" to dvir.inspectionDateMillis,
+            "odometerMiles" to dvir.odometerMiles,
+            "trailerNumber" to dvir.trailerNumber,
+            "locationLabel" to dvir.locationLabel,
+            "driverName" to dvir.driverName,
+            "checkedItemIds" to dvir.checkedItemIds,
+            "defectItemIds" to dvir.defectItemIds,
+            "outOfServiceDefect" to dvir.outOfServiceDefect,
+            "status" to dvir.status,
+            "defectNotes" to dvir.defectNotes,
+            "correctiveActionNotes" to dvir.correctiveActionNotes,
+            "mechanicSignOff" to dvir.mechanicSignOff,
+            "driverCertified" to dvir.driverCertified,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    private fun buildDvirUpdateMap(dvir: DvirInspection): Map<String, Any> {
+        val raw = mapOf<String, Any?>(
+            "truckId" to dvir.truckId,
+            "truckName" to dvir.truckName,
+            "inspectionType" to dvir.inspectionType,
+            "vehiclePreset" to dvir.vehiclePreset,
+            "inspectionDateMillis" to dvir.inspectionDateMillis,
+            "odometerMiles" to dvir.odometerMiles,
+            "trailerNumber" to dvir.trailerNumber,
+            "locationLabel" to dvir.locationLabel,
+            "driverName" to dvir.driverName,
+            "checkedItemIds" to dvir.checkedItemIds,
+            "defectItemIds" to dvir.defectItemIds,
+            "outOfServiceDefect" to dvir.outOfServiceDefect,
+            "status" to dvir.status,
+            "defectNotes" to dvir.defectNotes,
+            "correctiveActionNotes" to dvir.correctiveActionNotes,
+            "mechanicSignOff" to dvir.mechanicSignOff,
+            "driverCertified" to dvir.driverCertified,
             "updatedAt" to FieldValue.serverTimestamp(),
         )
         val result = mutableMapOf<String, Any>()

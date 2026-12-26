@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.BusinessCenter
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.LocalGasStation
@@ -79,6 +80,7 @@ import com.example.ui.theme.DieselEmerald
 import com.example.ui.theme.DieselEmeraldDark
 import com.example.ui.theme.HighwayAmber
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.FleetUiData
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -154,15 +156,40 @@ internal fun NeedsAttentionStrip(
     onOpenMaintenance: () -> Unit,
     onOpenBrokers: () -> Unit = {},
     onOpenCabCardVault: () -> Unit = {},
+    onOpenDvir: () -> Unit = {},
     onOpenAddTruck: () -> Unit,
 ) {
     val brokerSummary = data.brokerLaneSummary
     val vault = data.complianceVaultSummary
+    val dvir = data.dvirSummary
     val missingReceiptCount = (data.taxReportSummary.deductibleExpenseCount - data.taxReportSummary.receiptCoverageCount)
         .coerceAtLeast(0)
     val missingIftaStates = data.taxReportSummary.iftaUnassignedStateFills
 
     val alerts = buildList {
+        if (dvir.outOfServiceCount > 0) {
+            add(
+                AttentionAlertItem(
+                    id = "dvir_oos",
+                    title = "${dvir.outOfServiceCount} DVIR Out-of-Service ${if (dvir.outOfServiceCount == 1) "Defect" else "Defects"}",
+                    badge = "OOS",
+                    icon = Icons.Rounded.FactCheck,
+                    accent = CrimsonAlert,
+                    onClick = onOpenDvir,
+                )
+            )
+        } else if (dvir.openDefectCount > 0) {
+            add(
+                AttentionAlertItem(
+                    id = "dvir_open_defects",
+                    title = "${dvir.openDefectCount} Open DVIR ${if (dvir.openDefectCount == 1) "Defect" else "Defects"}",
+                    badge = "DVIR",
+                    icon = Icons.Rounded.FactCheck,
+                    accent = WarningAmber,
+                    onClick = onOpenDvir,
+                )
+            )
+        }
         if (vault.expiredCount > 0) {
             add(
                 AttentionAlertItem(
@@ -206,7 +233,7 @@ internal fun NeedsAttentionStrip(
                     title = "${vault.expiringSoonCount} Cab-Card Expiring",
                     badge = "≤30d",
                     icon = Icons.Rounded.FolderShared,
-                    accent = HighwayAmber,
+                    accent = WarningAmber,
                     onClick = onOpenCabCardVault,
                 )
             )
@@ -218,8 +245,20 @@ internal fun NeedsAttentionStrip(
                     title = "${data.dueSoonMaintenanceCount} PM/DOT Due Soon",
                     badge = "PM",
                     icon = Icons.Rounded.Build,
-                    accent = HighwayAmber,
+                    accent = WarningAmber,
                     onClick = onOpenMaintenance,
+                )
+            )
+        }
+        if (data.activeTruckCount > 0 && !dvir.todayPreTripDone) {
+            add(
+                AttentionAlertItem(
+                    id = "dvir_pretrip_due",
+                    title = "Pre-Trip DVIR Due Today",
+                    badge = "Pending",
+                    icon = Icons.Rounded.FactCheck,
+                    accent = WarningAmber,
+                    onClick = onOpenDvir,
                 )
             )
         }
@@ -254,7 +293,7 @@ internal fun NeedsAttentionStrip(
                     title = "${brokerSummary.pendingInvoiceCount} Open ${if (brokerSummary.pendingInvoiceCount == 1) "Invoice" else "Invoices"}",
                     badge = formatCompactCurrency(brokerSummary.totalPendingReceivablesCents),
                     icon = Icons.Rounded.Payments,
-                    accent = HighwayAmber,
+                    accent = WarningAmber,
                     onClick = onOpenBrokers,
                 )
             )
@@ -319,12 +358,12 @@ internal fun NeedsAttentionStrip(
         ) {
             alerts.forEach { alert ->
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = alert.accent.copy(alpha = 0.11f),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .border(1.dp, alert.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, alert.accent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = alert.onClick)
                         .testTag("attention_pill_${alert.id}"),
                 ) {
@@ -393,7 +432,7 @@ internal fun FleetHealthGaugesCard(
     val marginColor = when {
         marginPct == null -> MaterialTheme.colorScheme.outline
         marginPct >= 30.0 -> DieselEmerald
-        marginPct >= 10.0 -> HighwayAmber
+        marginPct >= 10.0 -> WarningAmber
         else -> CrimsonAlert
     }
 
@@ -407,7 +446,7 @@ internal fun FleetHealthGaugesCard(
     val receiptColor = when {
         deductibleCount == 0 -> MaterialTheme.colorScheme.outline
         receiptProgress >= 0.8f -> DieselEmerald
-        receiptProgress >= 0.4f -> HighwayAmber
+        receiptProgress >= 0.4f -> WarningAmber
         else -> CrimsonAlert
     }
 
@@ -420,17 +459,17 @@ internal fun FleetHealthGaugesCard(
     val billsColor = when {
         totalBills == 0 -> MaterialTheme.colorScheme.outline
         billsProgress >= 1f -> DieselEmerald
-        billsProgress >= 0.5f -> HighwayAmber
+        billsProgress >= 0.5f -> WarningAmber
         else -> CrimsonAlert
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
             .testTag("overview_health_gauges_card"),
     ) {
         Column(
@@ -589,13 +628,13 @@ internal fun ReservesGoalOverviewCard(
     )
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onOpenReserves)
             .testTag("overview_reserves_goal_card"),
     ) {
@@ -768,7 +807,7 @@ internal fun BrokerReceivablesOverviewCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         modifier = Modifier
@@ -776,9 +815,9 @@ internal fun BrokerReceivablesOverviewCard(
             .border(
                 width = if (hasOverdue) 1.5.dp else 1.dp,
                 color = if (hasOverdue) CrimsonAlert.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(12.dp),
             )
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onOpenBrokers)
             .testTag("overview_brokers_receivables_card"),
     ) {
@@ -878,7 +917,7 @@ internal fun ComplianceVaultOverviewCard(
         vault.totalCount == 0 -> MaterialTheme.colorScheme.outline
         hasExpired -> CrimsonAlert
         vault.readinessScorePercent >= 90 -> DieselEmerald
-        vault.readinessScorePercent >= 60 -> HighwayAmber
+        vault.readinessScorePercent >= 60 -> WarningAmber
         else -> CrimsonAlert
     }
     val footerText = when {
@@ -890,7 +929,7 @@ internal fun ComplianceVaultOverviewCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         modifier = Modifier
@@ -898,9 +937,9 @@ internal fun ComplianceVaultOverviewCard(
             .border(
                 width = if (hasExpired) 1.5.dp else 1.dp,
                 color = if (hasExpired) CrimsonAlert.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(12.dp),
             )
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onOpenCabCardVault)
             .testTag("overview_cab_card_vault_card"),
     ) {
@@ -971,7 +1010,7 @@ internal fun ComplianceVaultOverviewCard(
                     } else if (vault.roadsideTotalCount == 0) {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     } else {
-                        HighwayAmber
+                        WarningAmber
                     },
                     modifier = Modifier.weight(1f),
                 )
@@ -990,7 +1029,7 @@ internal fun ComplianceVaultOverviewCard(
                     },
                     accent = when {
                         vault.expiredCount > 0 -> CrimsonAlert
-                        vault.expiringSoonCount > 0 -> HighwayAmber
+                        vault.expiringSoonCount > 0 -> WarningAmber
                         else -> DieselEmeraldDark
                     },
                     modifier = Modifier.weight(1f),
@@ -1010,7 +1049,7 @@ internal fun ComplianceVaultOverviewCard(
                     Icon(
                         imageVector = if (hasExpired) Icons.Rounded.WarningAmber else Icons.Rounded.FolderShared,
                         contentDescription = null,
-                        tint = if (hasExpired) CrimsonAlert else if (hasAttention) HighwayAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (hasExpired) CrimsonAlert else if (hasAttention) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(15.dp),
                     )
                     Text(

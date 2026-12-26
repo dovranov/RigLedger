@@ -29,8 +29,10 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Share
@@ -117,6 +119,8 @@ fun ReportsScreen(
     onOpenExpenses: () -> Unit,
     onOpenFuelLog: () -> Unit,
     onOpenCabCardVault: () -> Unit = {},
+    onOpenDvir: () -> Unit = {},
+    onOpenIftaCalculator: () -> Unit = {},
     onShowMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -177,8 +181,8 @@ fun ReportsScreen(
                 )
             }
 
-            // Optional Truck Filter (shown only if fleet has multiple trucks)
-            if (data.trucks.size > 1) {
+            // Per-Truck Filter (always available when at least one truck is registered for per-truck CPA exports)
+            if (data.trucks.isNotEmpty()) {
                 item(key = "reports_truck_filter") {
                     TruckFilterRow(
                         trucks = data.trucks,
@@ -268,6 +272,7 @@ fun ReportsScreen(
                             isExporting = exportingType == ReportExportType.IFTA_FUEL_CSV,
                             onExportIftaCsv = { triggerExport(ReportExportType.IFTA_FUEL_CSV) },
                             onSwitchToQuarter = { onSelectPeriodMode(LedgerPeriodMode.QUARTER) },
+                            onOpenIftaCalculator = onOpenIftaCalculator,
                         )
                     }
 
@@ -353,6 +358,8 @@ fun ReportsScreen(
                             onExportCsv = { triggerExport(ReportExportType.FULL_ACCOUNTING_CSV) },
                             onExportIftaCsv = { triggerExport(ReportExportType.IFTA_FUEL_CSV) },
                             onOpenCabCardVault = onOpenCabCardVault,
+                            onOpenDvir = onOpenDvir,
+                            onOpenIftaCalculator = onOpenIftaCalculator,
                             onCopySummary = copyPlainSummary,
                         )
                     }
@@ -929,6 +936,7 @@ private fun IftaOverviewCard(
     isExporting: Boolean,
     onExportIftaCsv: () -> Unit,
     onSwitchToQuarter: () -> Unit,
+    onOpenIftaCalculator: () -> Unit,
 ) {
     val tax = data.taxReportSummary
 
@@ -1007,6 +1015,19 @@ private fun IftaOverviewCard(
                     value = tax.iftaEstimatedMpg?.let { String.format(Locale.US, "%.2f", it) } ?: "—",
                     modifier = Modifier.weight(1f),
                 )
+            }
+
+            Button(
+                onClick = onOpenIftaCalculator,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("reports_open_ifta_calculator_button"),
+            ) {
+                Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Open IFTA Tax Calculator & Printable PDF", fontWeight = FontWeight.SemiBold)
             }
 
             FilledTonalButton(
@@ -1133,21 +1154,58 @@ private fun ExportCenterSection(
     onExportCsv: () -> Unit,
     onExportIftaCsv: () -> Unit,
     onOpenCabCardVault: () -> Unit,
+    onOpenDvir: () -> Unit,
+    onOpenIftaCalculator: () -> Unit,
     onCopySummary: () -> Unit,
 ) {
     val vault = data.complianceVaultSummary
+    val dvir = data.dvirSummary
+    val selectedTruckLabel = data.selectedTruckId?.let { id ->
+        data.trucks.firstOrNull { it.id == id }?.name ?: "Selected Unit"
+    } ?: "All Fleet"
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ExportOptionCard(
             icon = Icons.Rounded.PictureAsPdf,
             iconTint = CrimsonAlert,
-            title = "CPA Tax, P&L & IFTA Packet (PDF)",
-            description = "Clean formatted report with Profit & Loss, Schedule C deduction totals, quarterly tax set-aside, IFTA state fuel summary, and itemized expenses.",
-            meta = "${data.periodDisplayLabel} · ${data.periodExpenses.size} expenses · ${data.periodEarnings.size} loads",
+            title = "CPA Tax, P&L & Schedule C Packet (PDF)",
+            description = "Clean formatted report filtered by the selected month/quarter and truck above — includes Profit & Loss, Schedule C deductions, quarterly tax reserve, and itemized ledger.",
+            meta = "${data.periodDisplayLabel} · $selectedTruckLabel · ${data.periodExpenses.size} exp · ${data.periodEarnings.size} loads",
             buttonLabel = stringResource(R.string.reports_share_pdf),
             isLoading = exportingType == ReportExportType.PDF_SUMMARY,
             enabled = exportingType == null,
             onClick = onExportPdf,
             testTag = "export_center_pdf_button",
+        )
+
+        ExportOptionCard(
+            icon = Icons.Rounded.Map,
+            iconTint = CatFuelColor,
+            title = "IFTA Quarterly Tax Return & State Breakdown (PDF / CSV)",
+            description = "Auto-imports state-tagged diesel gallons, computes fleet MPG, taxable gallons, net tax due/credit across all 48 US states & 10 Canadian provinces, and exports a printable quarterly return PDF.",
+            meta = "${data.taxReportSummary.iftaStates.size} fuel states logged · ${String.format(Locale.US, "%.1f gal", data.taxReportSummary.iftaTotalGallons)}",
+            buttonLabel = "Open IFTA Quarterly Calculator",
+            isLoading = false,
+            enabled = true,
+            onClick = onOpenIftaCalculator,
+            testTag = "export_center_ifta_calculator_button",
+        )
+
+        ExportOptionCard(
+            icon = Icons.Rounded.FactCheck,
+            iconTint = if (dvir.outOfServiceCount > 0) CrimsonAlert else DieselEmerald,
+            title = "FMCSA Pre-Trip / Post-Trip DVIR Logs (PDF)",
+            description = "Signed 49 CFR 396.11 inspection reports with pass/defect checklists, mechanic repair sign-offs, and AI DOT safety notes.",
+            meta = when {
+                dvir.outOfServiceCount > 0 -> "${dvir.outOfServiceCount} OOS alert · ${dvir.totalInspections} logs saved"
+                dvir.openDefectCount > 0 -> "${dvir.openDefectCount} open defect(s) · ${dvir.totalInspections} logs saved"
+                dvir.totalInspections > 0 -> "${dvir.totalInspections} DVIR logs · ${if (dvir.todayPreTripDone) "Today's Pre-Trip done" else "Pre-Trip due today"}"
+                else -> "Log your first Pre-Trip or Post-Trip inspection"
+            },
+            buttonLabel = "Open DVIR Log",
+            isLoading = false,
+            enabled = true,
+            onClick = onOpenDvir,
+            testTag = "export_center_dvir_button",
         )
 
         ExportOptionCard(

@@ -68,7 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private val SUPPORTED_DOC_MIME_TYPES = arrayOf(
+internal val SUPPORTED_DOC_MIME_TYPES = arrayOf(
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -519,7 +519,7 @@ private fun DocumentAnalysisResultCard(
     }
 }
 
-private fun readAttachedDocument(context: Context, uri: Uri): Result<AttachedDocument> = runCatching {
+internal fun readAttachedDocument(context: Context, uri: Uri): Result<AttachedDocument> = runCatching {
     val resolver = context.contentResolver
     var fileName = "document"
     var reportedSize = -1L

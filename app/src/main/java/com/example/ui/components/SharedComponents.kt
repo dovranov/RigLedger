@@ -1,11 +1,16 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +30,18 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Receipt
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -40,6 +51,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +61,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -56,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
@@ -88,7 +107,7 @@ fun CategoryIconBadge(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(13.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(category.accentColor.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center,
     ) {
@@ -112,103 +131,143 @@ fun MonthSelectorBar(
     periodMode: LedgerPeriodMode = if (selectedMonthKey == null) LedgerPeriodMode.ALL_TIME else LedgerPeriodMode.MONTH,
     onSelectPeriodMode: ((LedgerPeriodMode) -> Unit)? = null,
 ) {
-    Column(
+    var showPeriodMenu by remember { mutableStateOf(false) }
+
+    Row(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 1.dp,
+            modifier = Modifier.border(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant,
+                RoundedCornerShape(14.dp),
+            ),
         ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
-                modifier = Modifier.border(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant,
-                    RoundedCornerShape(14.dp),
-                ),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                IconButton(
+                    onClick = onPreviousMonth,
+                    modifier = Modifier.testTag("prev_month_button"),
                 ) {
-                    IconButton(
-                        onClick = onPreviousMonth,
-                        modifier = Modifier.testTag("prev_month_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = stringResource(R.string.cd_previous_month),
-                        )
-                    }
-                    Text(
-                        text = formatPeriodLabel(periodMode, activeMonthKey),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 6.dp),
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = stringResource(R.string.cd_previous_month),
                     )
-                    IconButton(
-                        onClick = onNextMonth,
-                        modifier = Modifier.testTag("next_month_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = stringResource(R.string.cd_next_month),
-                        )
-                    }
+                }
+                Text(
+                    text = formatPeriodLabel(periodMode, activeMonthKey),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                IconButton(
+                    onClick = onNextMonth,
+                    modifier = Modifier.testTag("next_month_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = stringResource(R.string.cd_next_month),
+                    )
                 }
             }
+        }
 
-            if (onSelectPeriodMode == null) {
+        if (onSelectPeriodMode != null) {
+            Box {
                 FilterChip(
-                    selected = periodMode == LedgerPeriodMode.ALL_TIME,
-                    onClick = onToggleAllTime,
+                    selected = periodMode != LedgerPeriodMode.MONTH,
+                    onClick = { showPeriodMenu = true },
                     label = {
                         Text(
-                            text = stringResource(R.string.all_time),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = periodMode.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = "Select time period",
+                            modifier = Modifier.size(18.dp),
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
-                    modifier = Modifier.testTag("all_time_toggle_chip"),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("period_mode_dropdown_chip"),
                 )
-            }
-        }
 
-        if (onSelectPeriodMode != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                LedgerPeriodMode.entries.forEach { mode ->
-                    val isSelected = periodMode == mode
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = { onSelectPeriodMode(mode) },
-                        label = {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                        modifier = Modifier.testTag("period_mode_${mode.name.lowercase()}"),
-                    )
+                DropdownMenu(
+                    expanded = showPeriodMenu,
+                    onDismissRequest = { showPeriodMenu = false },
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    LedgerPeriodMode.entries.forEach { mode ->
+                        val isSelected = periodMode == mode
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = mode.label,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                onSelectPeriodMode(mode)
+                                showPeriodMenu = false
+                            },
+                            modifier = Modifier.testTag("period_mode_${mode.name.lowercase()}"),
+                        )
+                    }
                 }
             }
+        } else {
+            FilterChip(
+                selected = periodMode == LedgerPeriodMode.ALL_TIME,
+                onClick = onToggleAllTime,
+                label = {
+                    Text(
+                        text = stringResource(R.string.all_time),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("all_time_toggle_chip"),
+            )
         }
     }
 }
@@ -230,6 +289,7 @@ fun TruckFilterRow(
         FilterChip(
             selected = selectedTruckId == null,
             onClick = { onSelectTruck(null) },
+            shape = RoundedCornerShape(8.dp),
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Rounded.LocalShipping,
@@ -238,21 +298,27 @@ fun TruckFilterRow(
                 )
             },
             label = { Text(stringResource(R.string.all_fleet)) },
-            modifier = Modifier.testTag("filter_truck_all"),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("filter_truck_all"),
         )
         trucks.filter { !it.archived }.forEach { truck ->
             FilterChip(
                 selected = selectedTruckId == truck.id,
                 onClick = { onSelectTruck(if (selectedTruckId == truck.id) null else truck.id) },
+                shape = RoundedCornerShape(8.dp),
                 label = {
                     Text(
                         text = truck.unitNumber?.takeIf { it.isNotBlank() }?.let { "$it · ${truck.name}" }
                             ?: truck.name,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 2.dp),
                     )
                 },
-                modifier = Modifier.testTag("filter_truck_${truck.id}"),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("filter_truck_${truck.id}"),
             )
         }
         FilterChip(
@@ -260,8 +326,11 @@ fun TruckFilterRow(
             onClick = {
                 onSelectTruck(if (selectedTruckId == FLEET_GENERAL_TRUCK_ID) null else FLEET_GENERAL_TRUCK_ID)
             },
+            shape = RoundedCornerShape(8.dp),
             label = { Text("Fleet General") },
-            modifier = Modifier.testTag("filter_truck_general"),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("filter_truck_general"),
         )
     }
 }
@@ -276,104 +345,88 @@ fun ExpenseListCard(
 ) {
     val category = expense.categoryEnum
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag("expense_card_${expense.id}"),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+                .padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CategoryIconBadge(category = category, size = 46.dp)
+            CategoryIconBadge(category = category, size = 40.dp)
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                // Line 1: Title + bold right-aligned amount
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            text = expense.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (expense.recurring) {
+                            Icon(
+                                imageVector = Icons.Rounded.Repeat,
+                                contentDescription = "Recurring",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
                     Text(
-                        text = expense.title,
-                        style = MaterialTheme.typography.titleSmall,
+                        text = formatCurrency(expense.amountCents),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (expense.recurring) {
-                        Icon(
-                            imageVector = Icons.Rounded.Repeat,
-                            contentDescription = "Recurring",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
                 }
-                Spacer(Modifier.height(2.dp))
-                val metaParts = buildList {
-                    add(expense.truckName)
-                    expense.vendor?.takeIf { it.isNotBlank() }?.let { add(it) }
+
+                // Line 2: date · truck · fuel card (muted small text)
+                val lineTwoParts = buildList {
                     add(formatDateChip(expense.expenseDateMillis))
+                    add(expense.truckName)
+                    val fuelCardOrDetail = expense.fuelCardProgram?.takeIf { it.isNotBlank() }
+                        ?: expense.stateCode?.takeIf { it.isNotBlank() }?.let { "IFTA $it" }
+                        ?: expense.vendor?.takeIf { it.isNotBlank() }
+                    fuelCardOrDetail?.let { add(it) }
                 }
                 Text(
-                    text = metaParts.joinToString(" · "),
+                    text = lineTwoParts.joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
 
-                // Fuel or Odometer telemetry pill row
-                val telemetryParts = buildList {
-                    if (expense.gallons != null && expense.gallons > 0.0) {
-                        val galStr = String.format(Locale.US, "%.1f gal", expense.gallons)
-                        val ppgStr = expense.pricePerGallon?.let {
-                            String.format(Locale.US, "$%.2f/gal", it)
-                        }
-                        add(if (ppgStr != null) "$galStr ($ppgStr)" else galStr)
-                    }
-                    expense.stateCode?.takeIf { it.isNotBlank() }?.let { add("IFTA $it") }
-                    expense.odometerMiles?.takeIf { it > 0L }?.let { add("${formatNumber(it)} mi") }
-                }
-                if (telemetryParts.isNotEmpty()) {
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        text = telemetryParts.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        color = category.accentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = formatCurrency(expense.amountCents),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = MonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = if (expense.taxDeductible) "Deductible" else expense.paymentMethodEnum.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (expense.taxDeductible) {
-                        MaterialTheme.colorScheme.secondary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
             if (expense.hasReceiptPhoto && onViewReceiptClick != null) {
                 IconButton(
                     onClick = onViewReceiptClick,
@@ -382,7 +435,7 @@ fun ExpenseListCard(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(MaterialTheme.colorScheme.secondaryContainer),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -402,7 +455,7 @@ fun ExpenseListCard(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -720,12 +773,12 @@ fun EmptyLedgerBanner(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp)),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
     ) {
         Column(
             modifier = Modifier
@@ -740,7 +793,7 @@ fun EmptyLedgerBanner(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(176.dp)
-                    .clip(RoundedCornerShape(16.dp)),
+                    .clip(RoundedCornerShape(12.dp)),
             )
             Spacer(Modifier.height(16.dp))
             Text(
@@ -757,7 +810,7 @@ fun EmptyLedgerBanner(
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onActionClick,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier
                     .height(48.dp)
                     .testTag(buttonTestTag),
@@ -800,6 +853,138 @@ fun SectionHeader(
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onActionClick)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Shared period/scope header label bound directly to the active [LedgerPeriodMode] and
+ * [activeMonthKey] state that drives [MonthSelectorBar], rendered with crisp bold typography
+ * so the month and year stay identical and legible across Overview, Expenses, and Earnings.
+ */
+@Composable
+fun PeriodScopeHeaderLabel(
+    periodMode: LedgerPeriodMode,
+    activeMonthKey: String,
+    scopeSuffix: String? = null,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val resolvedPeriod = formatPeriodLabel(periodMode, activeMonthKey)
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = resolvedPeriod,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.Bold,
+            ),
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!scopeSuffix.isNullOrBlank()) {
+            Text(
+                text = scopeSuffix.uppercase(Locale.US),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                ),
+                color = accentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Primary action button with immediate tactile pressed-state feedback (<100ms):
+ * scale-down animation, visible container color dim, elevation lift, Material ripple,
+ * haptic feedback, and a built-in saving spinner state.
+ */
+@Composable
+fun TactilePrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    loadingText: String = "Saving…",
+    leadingIcon: ImageVector? = null,
+    containerColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    cornerRadius: Dp = 999.dp,
+    minHeight: Dp = 52.dp,
+) {
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled && !isLoading) 0.97f else 1f,
+        animationSpec = tween(durationMillis = 75),
+        label = "tactile_primary_btn_scale",
+    )
+    val pressedContainer = remember(containerColor) {
+        lerp(containerColor, Color.Black, 0.16f)
+    }
+    val animatedContainerColor by animateColorAsState(
+        targetValue = if (isPressed && enabled && !isLoading) pressedContainer else containerColor,
+        animationSpec = tween(durationMillis = 75),
+        label = "tactile_primary_btn_color",
+    )
+
+    Button(
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onClick()
+        },
+        enabled = enabled && !isLoading,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(cornerRadius),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = animatedContainerColor,
+            contentColor = contentColor,
+        ),
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = 2.dp,
+            pressedElevation = 6.dp,
+        ),
+        modifier = modifier
+            .heightIn(min = minHeight)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = contentColor,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = loadingText,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        } else {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
             )
         }
     }

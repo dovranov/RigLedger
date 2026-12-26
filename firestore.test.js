@@ -222,7 +222,7 @@ test("Owner can create and update expenses linked to existing truck or FLEET_GEN
     })
   );
 
-  // Valid Fuel expense linked to truck_104
+  // Valid Fuel expense linked to truck_104 (with Fuel Card / Loyalty program)
   await assertSucceeds(
     aliceDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_fuel_1").set({
       userId: ALICE_UID,
@@ -240,8 +240,23 @@ test("Owner can create and update expenses linked to existing truck or FLEET_GEN
       gallons: 132.0,
       odometerMiles: 120450,
       stateCode: "OH",
+      fuelCardProgram: "Pilot Flying J",
       createdAt: created,
       updatedAt: created,
+    })
+  );
+
+  // Valid update of fuelCardProgram and rejection of > 40 char fuelCardProgram
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_fuel_1").update({
+      fuelCardProgram: "RTS Fuel Card",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/expenses`).doc("exp_fuel_1").update({
+      fuelCardProgram: "X".repeat(41),
+      updatedAt: pastDate(1500),
     })
   );
 
@@ -1497,4 +1512,244 @@ test("Owner can create, list (bounded), update status, rename truck, and delete 
   // Delete succeeds
   await assertSucceeds(stlRef.delete());
 });
+
+// --- DRIVER PROFILES (SINGLETON 'default') ---
+
+test("Driver profile enforces singleton ID, owner isolation, valid CDL class, and immutable timestamps", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = pastDate(8000);
+
+  const profileRef = aliceDb.collection(`users/${ALICE_UID}/driver_profiles`).doc("default");
+
+  // Unauthenticated access fails
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/driver_profiles`).doc("default").get());
+
+  // Non-singleton doc ID fails
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/driver_profiles`).doc("custom_id").set({
+      userId: ALICE_UID,
+      fullName: "Alex Rivera",
+      cdlClass: "CLASS_A",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid create succeeds
+  await assertSucceeds(
+    profileRef.set({
+      userId: ALICE_UID,
+      fullName: "Alex Rivera",
+      handleOrNickname: "LoneStar 77",
+      phone: "214-555-0192",
+      email: "alex@lonestarfreight.com",
+      companyName: "Lone Star Freight LLC",
+      mcNumber: "MC-998123",
+      dotNumber: "3456789",
+      cdlNumber: "TX-8829104",
+      cdlClass: "CLASS_A",
+      cdlState: "TX",
+      cdlEndorsements: "H,N,T",
+      cdlExpirationMillis: Date.now() + 86400000 * 365,
+      medicalCardExpirationMillis: Date.now() + 86400000 * 180,
+      homeBaseCityState: "Dallas, TX",
+      yearsExperience: 9,
+      emergencyContactName: "Maria Rivera",
+      emergencyContactPhone: "214-555-0140",
+      bioOrNotes: "Reefer & dry van OTR",
+      photoBase64: "iVBORw0KGgoAAAANSUhEUg==",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // List is forbidden on singleton collection
+  await assertFails(aliceDb.collection(`users/${ALICE_UID}/driver_profiles`).limit(10).get());
+
+  // Owner get succeeds; Bob cannot get or update
+  await assertSucceeds(profileRef.get());
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/driver_profiles`).doc("default").get());
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/driver_profiles`).doc("default").update({
+      fullName: "Hijacked",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Valid partial update succeeds
+  await assertSucceeds(
+    profileRef.update({
+      fullName: "Alex M. Rivera",
+      yearsExperience: 10,
+      photoBase64: null,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Invalid CDL class rejected
+  await assertFails(
+    profileRef.update({
+      cdlClass: "CLASS_Z",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Immutable createdAt rejected
+  await assertFails(
+    profileRef.update({
+      createdAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Delete succeeds
+  await assertSucceeds(profileRef.delete());
+});
+
+// --- DVIR INSPECTIONS (FMCSA 49 CFR 396.11) ---
+
+test("Owner can create, list, update, certify corrective action, and delete DVIR inspections; cross-user and invalid payloads denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = pastDate(10000);
+
+  // Seed truck for Alice
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/trucks`).doc("truck_dvir_1").set({
+      userId: ALICE_UID,
+      name: "Unit #501 Cascadia",
+      odometerMiles: 412500,
+      monthlyPaymentCents: 245000,
+      monthlyInsuranceCents: 98000,
+      archived: false,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  const dvirRef = aliceDb.collection(`users/${ALICE_UID}/dvir_inspections`).doc("dvir_1");
+
+  // Unauthenticated access denied
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/dvir_inspections`).limit(50).get());
+  await assertFails(
+    unauthDb.collection(`users/${ALICE_UID}/dvir_inspections`).doc("dvir_unauth").set({
+      userId: ALICE_UID,
+      truckId: "truck_dvir_1",
+      truckName: "Unit #501 Cascadia",
+      inspectionType: "PRE_TRIP",
+      vehiclePreset: "TRACTOR_TRAILER",
+      inspectionDateMillis: Date.now(),
+      odometerMiles: 412500,
+      driverName: "Alex Rivera",
+      checkedItemIds: ["air_brakes"],
+      defectItemIds: [],
+      outOfServiceDefect: false,
+      status: "SATISFACTORY",
+      driverCertified: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid Kotlin-mirrored create succeeds
+  await assertSucceeds(
+    dvirRef.set({
+      userId: ALICE_UID,
+      truckId: "truck_dvir_1",
+      truckName: "Unit #501 Cascadia",
+      inspectionType: "PRE_TRIP",
+      vehiclePreset: "TRACTOR_TRAILER",
+      inspectionDateMillis: Date.now() - 1000,
+      odometerMiles: 412650,
+      trailerNumber: "TRL-5309",
+      locationLabel: "Dallas, TX",
+      driverName: "Alex Rivera",
+      checkedItemIds: ["engine_fluids", "steering_belts", "steer_tires"],
+      defectItemIds: ["lights_signals"],
+      outOfServiceDefect: true,
+      status: "DEFECTS_NOTED",
+      defectNotes: "Right rear trailer marker lamp out",
+      driverCertified: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bounded list succeeds; unbounded list denied
+  await assertSucceeds(aliceDb.collection(`users/${ALICE_UID}/dvir_inspections`).limit(100).get());
+  await assertFails(aliceDb.collection(`users/${ALICE_UID}/dvir_inspections`).get());
+
+  // Cross-user read/update/delete denied
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/dvir_inspections`).limit(50).get());
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/dvir_inspections`).doc("dvir_1").get());
+  await assertFails(
+    bobDb.collection(`users/${ALICE_UID}/dvir_inspections`).doc("dvir_1").update({
+      status: "DEFECTS_CORRECTED",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/dvir_inspections`).doc("dvir_1").delete());
+
+  // Corrective action partial update succeeds
+  await assertSucceeds(
+    dvirRef.update({
+      status: "DEFECTS_CORRECTED",
+      outOfServiceDefect: false,
+      correctiveActionNotes: "Replaced LED marker lamp at TA shop",
+      mechanicSignOff: "TA Shop #214 - M. Lopez",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Batch truck rename update succeeds
+  await assertSucceeds(
+    dvirRef.update({
+      truckName: "Unit #501 Cascadia Evolution",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Invalid enum values rejected
+  await assertFails(
+    dvirRef.update({
+      status: "UNKNOWN_STATUS",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/dvir_inspections`).doc("dvir_bad_truck").set({
+      userId: ALICE_UID,
+      truckId: "nonexistent_truck",
+      truckName: "Ghost Rig",
+      inspectionType: "POST_TRIP",
+      vehiclePreset: "BOBTAIL_SOLO",
+      inspectionDateMillis: Date.now() - 1000,
+      odometerMiles: 100000,
+      driverName: "Alex Rivera",
+      checkedItemIds: ["air_brakes"],
+      defectItemIds: [],
+      outOfServiceDefect: false,
+      status: "SATISFACTORY",
+      driverCertified: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Immutable createdAt rejected
+  await assertFails(
+    dvirRef.update({
+      createdAt: pastDate(400),
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Delete succeeds
+  await assertSucceeds(dvirRef.delete());
+});
+
+
 

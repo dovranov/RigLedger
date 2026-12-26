@@ -8,13 +8,18 @@ import com.example.ai.AiChatMessage
 import com.example.ai.AiChatRole
 import com.example.ai.AnalyzedDocumentResult
 import com.example.ai.AttachedDocument
+import com.example.ai.DvirAiTipsResult
 import com.example.ai.FleetAiService
 import com.example.ai.ParsedEarningDraft
 import com.example.ai.ParsedExpenseDraft
+import com.example.ai.RoadModeAiAuditResult
 import com.example.ai.SettlementAiAuditResult
 import com.example.ai.SmartSearchResult
 import com.example.ai.buildFleetContextSummary
 import com.example.data.DriverSettlement
+import com.example.data.DvirInspection
+import com.example.data.MaintenanceItem
+import com.example.data.RoadModeConfig
 import com.example.data.Truck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -32,6 +37,13 @@ sealed interface ReceiptParseState {
     data object Parsing : ReceiptParseState
     data class Success(val draft: ParsedExpenseDraft) : ReceiptParseState
     data class Error(val message: String) : ReceiptParseState
+}
+
+sealed interface EarningParseState {
+    data object Idle : EarningParseState
+    data object Parsing : EarningParseState
+    data class Success(val draft: ParsedEarningDraft) : EarningParseState
+    data class Error(val message: String) : EarningParseState
 }
 
 data class AdvisorUiState(
@@ -65,12 +77,28 @@ data class SettlementCoachUiState(
     val auditedLabel: String? = null,
 )
 
+data class RoadAuditUiState(
+    val isLoading: Boolean = false,
+    val result: RoadModeAiAuditResult? = null,
+    val errorMessage: String? = null,
+)
+
+data class DvirTipsUiState(
+    val isLoading: Boolean = false,
+    val result: DvirAiTipsResult? = null,
+    val errorMessage: String? = null,
+    val auditedLabel: String? = null,
+)
+
 class FleetAiViewModel(
     private val aiService: FleetAiService = FleetAiService(),
 ) : ViewModel() {
 
     private val _receiptParseState = MutableStateFlow<ReceiptParseState>(ReceiptParseState.Idle)
     val receiptParseState: StateFlow<ReceiptParseState> = _receiptParseState.asStateFlow()
+
+    private val _earningParseState = MutableStateFlow<EarningParseState>(EarningParseState.Idle)
+    val earningParseState: StateFlow<EarningParseState> = _earningParseState.asStateFlow()
 
     private val _earningPrefillDraft = MutableStateFlow<ParsedEarningDraft?>(null)
     val earningPrefillDraft: StateFlow<ParsedEarningDraft?> = _earningPrefillDraft.asStateFlow()
@@ -86,6 +114,12 @@ class FleetAiViewModel(
 
     private val _settlementCoachState = MutableStateFlow(SettlementCoachUiState())
     val settlementCoachState: StateFlow<SettlementCoachUiState> = _settlementCoachState.asStateFlow()
+
+    private val _roadAuditState = MutableStateFlow(RoadAuditUiState())
+    val roadAuditState: StateFlow<RoadAuditUiState> = _roadAuditState.asStateFlow()
+
+    private val _dvirTipsState = MutableStateFlow(DvirTipsUiState())
+    val dvirTipsState: StateFlow<DvirTipsUiState> = _dvirTipsState.asStateFlow()
 
     fun parseReceiptImage(bitmap: Bitmap) {
         viewModelScope.launch {
@@ -148,6 +182,82 @@ class FleetAiViewModel(
 
     fun clearEarningDraft() {
         _earningPrefillDraft.value = null
+    }
+
+    fun parseEarningImage(bitmap: Bitmap) {
+        if (_earningParseState.value is EarningParseState.Parsing) return
+        viewModelScope.launch {
+            _earningParseState.value = EarningParseState.Parsing
+            try {
+                val draft = aiService.parseEarningFromImage(bitmap)
+                _earningParseState.value = EarningParseState.Success(draft)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_VM_TAG, "Earning photo scan timed out after fallback attempt", e)
+                _earningParseState.value = EarningParseState.Error(
+                    "Scan timed out. Please try again with a clearer photo of the rate con or settlement."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_VM_TAG, "Earning photo scan failed", e)
+                _earningParseState.value = EarningParseState.Error(
+                    e.localizedMessage ?: "Failed to scan rate confirmation or settlement photo."
+                )
+            }
+        }
+    }
+
+    fun parseEarningDocument(document: AttachedDocument) {
+        if (_earningParseState.value is EarningParseState.Parsing) return
+        viewModelScope.launch {
+            _earningParseState.value = EarningParseState.Parsing
+            try {
+                val draft = aiService.parseEarningFromDocument(document)
+                _earningParseState.value = EarningParseState.Success(draft)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_VM_TAG, "Earning document scan timed out after fallback attempt", e)
+                _earningParseState.value = EarningParseState.Error(
+                    "File scan timed out. Try a smaller PDF or retry."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_VM_TAG, "Earning document scan failed", e)
+                _earningParseState.value = EarningParseState.Error(
+                    e.localizedMessage ?: "Failed to extract load details from this file."
+                )
+            }
+        }
+    }
+
+    fun parseEarningNote(note: String) {
+        val clean = note.trim()
+        if (clean.isEmpty()) {
+            _earningParseState.value = EarningParseState.Error("Type a quick load or settlement note first.")
+            return
+        }
+        if (_earningParseState.value is EarningParseState.Parsing) return
+        viewModelScope.launch {
+            _earningParseState.value = EarningParseState.Parsing
+            try {
+                val draft = aiService.parseEarningFromText(clean)
+                _earningParseState.value = EarningParseState.Success(draft)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_VM_TAG, "Earning note parsing timed out after fallback attempt", e)
+                _earningParseState.value = EarningParseState.Error("Parsing timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_VM_TAG, "Earning note parsing failed", e)
+                _earningParseState.value = EarningParseState.Error(
+                    e.localizedMessage ?: "Failed to parse load note."
+                )
+            }
+        }
+    }
+
+    fun resetEarningParseState() {
+        _earningParseState.value = EarningParseState.Idle
     }
 
     // --- Grounded Multi-Role Chatbot ---
@@ -418,5 +528,103 @@ class FleetAiViewModel(
 
     fun clearSettlementAudit() {
         _settlementCoachState.value = SettlementCoachUiState()
+    }
+
+    // --- Road Mode & Operations AI Audit ---
+
+    fun runRoadOperationsAudit(config: RoadModeConfig, fleetData: FleetUiData) {
+        if (_roadAuditState.value.isLoading) return
+        _roadAuditState.update { it.copy(isLoading = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val result = aiService.auditRoadOperations(config, fleetData)
+                _roadAuditState.update {
+                    it.copy(
+                        isLoading = false,
+                        result = result,
+                        errorMessage = null,
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_VM_TAG, "Road operations AI audit timed out", e)
+                _roadAuditState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "AI Road Audit timed out. Please try again.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_VM_TAG, "Road operations AI audit failed", e)
+                _roadAuditState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Unable to run AI Road Audit.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearRoadAudit() {
+        _roadAuditState.value = RoadAuditUiState()
+    }
+
+    // --- DVIR DOT Inspection AI Tips ---
+
+    fun runDvirAiTips(
+        inspection: DvirInspection,
+        truck: Truck?,
+        openMaintenanceForTruck: List<MaintenanceItem>,
+    ) {
+        if (_dvirTipsState.value.isLoading) return
+        val label = "${inspection.typeEnum.shortLabel} · ${inspection.truckName}"
+        _dvirTipsState.update {
+            it.copy(
+                isLoading = true,
+                errorMessage = null,
+                auditedLabel = label,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val result = aiService.analyzeDvirInspection(
+                    inspection = inspection,
+                    truck = truck,
+                    openMaintenanceForTruck = openMaintenanceForTruck,
+                )
+                _dvirTipsState.update {
+                    it.copy(
+                        isLoading = false,
+                        result = result,
+                        errorMessage = null,
+                        auditedLabel = label,
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_VM_TAG, "DVIR AI tips timed out", e)
+                _dvirTipsState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "DOT AI tips timed out. Please try again.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_VM_TAG, "DVIR AI tips failed", e)
+                _dvirTipsState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = e.localizedMessage ?: "Unable to generate DOT inspection tips.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearDvirAiTips() {
+        _dvirTipsState.value = DvirTipsUiState()
     }
 }

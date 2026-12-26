@@ -52,6 +52,7 @@ import com.example.data.RecurringBill
 import com.example.data.Truck
 import com.example.data.formatDollarsInput
 import com.example.data.parseDollarsToCents
+import com.example.ui.components.TactilePrimaryButton
 
 private val BILL_CATEGORIES = listOf(
     ExpenseCategory.MONTHLY_PAYMENT,
@@ -310,7 +311,9 @@ fun BillFormSheet(
                 )
             }
 
-            Button(
+            TactilePrimaryButton(
+                text = if (isEdit) "Save Bill" else "Schedule Payment",
+                isLoading = isSaving,
                 onClick = {
                     val cleanTitle = title.trim()
                     val cents = parseDollarsToCents(amountText)
@@ -338,27 +341,10 @@ fun BillFormSheet(
                         }
                     }
                 },
-                enabled = !isSaving,
-                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
                     .testTag("bill_form_save_button"),
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Text(
-                        text = if (isEdit) "Save Bill" else "Schedule Payment",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
+            )
         }
     }
 

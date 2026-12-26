@@ -2,11 +2,17 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Warm Industrial Precision palette — Asphalt Slate, Highway Amber, Alabaster Chalk
+// Warm Industrial Precision palette — Asphalt Slate, Highway Orange, Distinct Caution Amber
 val HighwayAmber = Color(0xFFD96B0F)
-val HighwayAmberBright = Color(0xFFF59E0B)
+val HighwayAmberBright = Color(0xFFF5821F)
 val HighwayAmberSoft = Color(0xFFFFE4C4)
 val HighwayAmberDarkContainer = Color(0xFF472506)
+
+// Distinct Caution / Warning / Pending Amber (separate from primary action orange)
+val WarningAmber = Color(0xFFC98A04)
+val WarningAmberDark = Color(0xFFFACC15)
+val WarningAmberContainer = Color(0xFFFEF3C7)
+val WarningAmberDarkContainer = Color(0xFF3E2F05)
 
 val AsphaltSlate = Color(0xFF1B232D)
 val AsphaltElevated = Color(0xFF242F3D)

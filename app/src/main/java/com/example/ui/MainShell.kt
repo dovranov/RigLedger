@@ -1,12 +1,26 @@
 package com.example.ui
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +40,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -43,18 +58,23 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -83,6 +103,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,7 +114,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -101,6 +124,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -108,19 +132,34 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.compose.material.icons.outlined.BusinessCenter
+import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.FolderShared
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.BusinessCenter
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FolderShared
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Person
 import com.example.R
 import com.example.ai.AiChatRole
 import com.example.ai.AiHubTab
+import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
+import com.example.data.AppSettingsPreferences
 import com.example.data.CarrierInvoiceProfile
 import com.example.data.ComplianceDoc
 import com.example.data.CompliancePacketExporter
+import com.example.data.DEMO_DISPLAY_NAME
+import com.example.data.DEMO_USER_ID
+import com.example.data.DemoFleetRepository
 import com.example.data.DriverSettlementExporter
+import com.example.data.DvirPdfExporter
 import com.example.data.Earning
 import com.example.data.EarningCategory
 import com.example.data.Expense
@@ -129,6 +168,11 @@ import com.example.data.FleetRepository
 import com.example.data.FreightInvoiceExporter
 import com.example.data.MaintenanceItem
 import com.example.data.RecurringBill
+import com.example.data.RoadBriefExporter
+import com.example.data.RoadModeConfig
+import com.example.data.RoadQuickAction
+import com.example.data.ThemeAppearanceConfig
+import com.example.data.ThemeMode
 import com.example.data.ThemePreferenceStore
 import com.example.data.Truck
 import com.example.data.TruckingCostProfile
@@ -143,30 +187,40 @@ import com.example.ui.components.ReceiptPhotoViewerDialog
 import com.example.ui.components.decodeReceiptUriToBitmap
 import com.example.ui.components.encodeReceiptBitmapToBase64
 import com.example.ui.components.rememberCameraReceiptCapture
+import com.example.ui.components.rememberReceiptImageBitmap
 import com.example.ui.dashboard.OverviewScreen
+import com.example.ui.dvir.DvirInspectionScreen
 import com.example.ui.earnings.EarningsScreen
 import com.example.ui.expenses.ExpensesLedgerScreen
 import com.example.ui.fleet.FleetScreen
 import com.example.ui.fuel.FuelCalculatorScreen
+import com.example.ui.ifta.IftaCalculatorScreen
 import com.example.ui.maintenance.MaintenanceScreen
+import com.example.ui.profile.DriverProfileScreen
 import com.example.ui.quote.LoadQuoteScreen
 import com.example.ui.reports.ReportsScreen
 import com.example.ui.reserves.ReservesScreen
 import com.example.ui.search.GlobalSearchDialog
+import com.example.ui.settings.SettingsScreen
 import com.example.ui.sheets.BillFormSheet
 import com.example.ui.sheets.ComplianceDocFormSheet
 import com.example.ui.sheets.EarningFormSheet
 import com.example.ui.sheets.ExpenseFormSheet
 import com.example.ui.sheets.MaintenanceFormSheet
 import com.example.ui.sheets.ReserveGoalsSheet
+import com.example.ui.sheets.RoadModeCustomizerSheet
 import com.example.ui.sheets.TruckFormSheet
 import com.example.ui.settlements.DriverSettlementScreen
+import com.example.ui.tools.ToolsHubScreen
 import com.example.ui.vault.CabCardVaultScreen
+import com.example.viewmodel.EarningParseState
 import com.example.viewmodel.FleetAiViewModel
 import com.example.viewmodel.FleetViewModel
 import com.example.viewmodel.UiState
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -183,40 +237,66 @@ enum class MainTab(
     EXPENSES("expenses", R.string.nav_expenses, R.string.nav_short_expenses, Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong, isPrimaryBottomNav = true),
     EARNINGS("earnings", R.string.nav_earnings, R.string.nav_short_earnings, Icons.Rounded.TrendingUp, Icons.Outlined.TrendingUp, isPrimaryBottomNav = true),
     LOAD_QUOTE("load_quote", R.string.nav_cost_calculator, R.string.nav_short_calc, Icons.Rounded.Calculate, Icons.Outlined.Calculate, isPrimaryBottomNav = true),
+    TOOLS_HUB("tools_hub", R.string.nav_tools_hub, R.string.nav_short_tools, Icons.Rounded.GridView, Icons.Outlined.GridView, isPrimaryBottomNav = true),
     DRIVER_SETTLEMENTS("driver_settlements", R.string.nav_driver_settlements, R.string.nav_driver_settlements, Icons.Rounded.Payments, Icons.Outlined.Payments),
     BROKERS("brokers", R.string.nav_brokers_lanes, R.string.nav_brokers_lanes, Icons.Rounded.BusinessCenter, Icons.Outlined.BusinessCenter),
     RESERVES("reserves", R.string.nav_reserves, R.string.nav_reserves, Icons.Rounded.Savings, Icons.Outlined.Savings),
     MAINTENANCE("maintenance", R.string.nav_maintenance, R.string.nav_maintenance, Icons.Rounded.VerifiedUser, Icons.Outlined.VerifiedUser),
+    DVIR_INSPECTION("dvir", R.string.nav_dvir_inspection, R.string.nav_short_dvir, Icons.Rounded.FactCheck, Icons.Outlined.FactCheck),
     VAULT("vault", R.string.nav_cab_card_vault, R.string.nav_cab_card_vault, Icons.Rounded.FolderShared, Icons.Outlined.FolderShared),
     BILLS("bills", R.string.nav_bills, R.string.nav_bills, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth),
     FLEET("fleet", R.string.nav_fleet, R.string.nav_fleet, Icons.Rounded.LocalShipping, Icons.Outlined.LocalShipping),
     FUEL_CALC("fuel_calc", R.string.nav_fuel_calc, R.string.nav_fuel_calc, Icons.Rounded.Calculate, Icons.Outlined.Calculate),
+    IFTA_CALCULATOR("ifta_calc", R.string.nav_ifta_calculator, R.string.nav_short_ifta, Icons.Rounded.Map, Icons.Outlined.Map),
     REPORTS("reports", R.string.nav_reports, R.string.nav_reports, Icons.Rounded.Assessment, Icons.Outlined.Assessment),
+    DRIVER_PROFILE("driver_profile", R.string.nav_driver_profile, R.string.nav_driver_profile, Icons.Rounded.Person, Icons.Outlined.Person),
+    SETTINGS("settings", R.string.nav_settings, R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings),
 }
 
 private val PRIMARY_BOTTOM_TABS = MainTab.entries.filter { it.isPrimaryBottomNav }
-private val SECONDARY_MENU_TABS = MainTab.entries.filter { !it.isPrimaryBottomNav }
+private val SECONDARY_MENU_TABS = MainTab.entries.filter {
+    !it.isPrimaryBottomNav && it != MainTab.DRIVER_PROFILE && it != MainTab.SETTINGS
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainShell(
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
+    isDemoMode: Boolean = false,
     onSignedOut: () -> Unit,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    themeAppearance: ThemeAppearanceConfig = ThemeAppearanceConfig(themeMode = themeMode),
     isDarkTheme: Boolean = false,
     isUsingSystemTheme: Boolean = true,
+    onSelectThemeMode: (ThemeMode) -> Unit = {},
     onToggleDarkTheme: (Boolean) -> Unit = {},
+    onUpdateThemeAppearance: (ThemeAppearanceConfig) -> Unit = {},
+    onResetThemeAppearance: () -> Unit = {},
 ) {
-    val currentUserId = currentUser.uid
+    val currentUserId = if (isDemoMode || currentUser == null) DEMO_USER_ID else currentUser.uid
     val viewModel: FleetViewModel = viewModel(
-        key = currentUserId,
+        key = if (isDemoMode) "demo_$currentUserId" else currentUserId,
         factory = viewModelFactory {
             initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
+                if (isDemoMode || currentUser == null) {
+                    FleetViewModel(DemoFleetRepository(), currentUserId)
+                } else {
+                    val app = checkNotNull(this[APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing from CreationExtras"
+                    }
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    runCatching {
+                        db.firestoreSettings = FirebaseFirestoreSettings.Builder()
+                            .setLocalCacheSettings(
+                                PersistentCacheSettings.newBuilder()
+                                    .setSizeBytes(FirebaseFirestoreSettings.CACHE_SIZE_UNLIMITED)
+                                    .build()
+                            )
+                            .build()
+                    }
+                    FleetViewModel(FleetRepository(db), currentUserId)
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
-                FleetViewModel(FleetRepository(db), currentUserId)
             }
         }
     )
@@ -236,24 +316,40 @@ fun MainShell(
     val docPhotoCache by viewModel.docPhotoCache.collectAsStateWithLifecycle()
     val loadingDocPhotoIds by viewModel.loadingDocPhotoIds.collectAsStateWithLifecycle()
     val receiptParseState by aiViewModel.receiptParseState.collectAsStateWithLifecycle()
+    val earningParseState by aiViewModel.earningParseState.collectAsStateWithLifecycle()
     val earningPrefillDraft by aiViewModel.earningPrefillDraft.collectAsStateWithLifecycle()
     val advisorState by aiViewModel.advisorState.collectAsStateWithLifecycle()
     val documentState by aiViewModel.documentState.collectAsStateWithLifecycle()
     val smartSearchState by aiViewModel.smartSearchState.collectAsStateWithLifecycle()
     val settlementCoachState by aiViewModel.settlementCoachState.collectAsStateWithLifecycle()
+    val roadAuditState by aiViewModel.roadAuditState.collectAsStateWithLifecycle()
+    val dvirTipsState by aiViewModel.dvirTipsState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val isDeviceOnline = rememberIsDeviceOnline(context)
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val prefStore = remember(context) { ThemePreferenceStore(context) }
     val isOverviewRoadView by prefStore.overviewRoadViewFlow.collectAsStateWithLifecycle(initialValue = false)
+    val roadModeConfig by prefStore.roadModeConfigFlow.collectAsStateWithLifecycle(initialValue = RoadModeConfig())
     val carrierInvoiceProfile by prefStore.carrierInvoiceProfileFlow.collectAsStateWithLifecycle(
         initialValue = CarrierInvoiceProfile(),
     )
     val truckingCostProfile by prefStore.truckingCostProfileFlow.collectAsStateWithLifecycle(
         initialValue = TruckingCostProfile(),
     )
+    val appSettings by prefStore.appSettingsFlow.collectAsStateWithLifecycle(
+        initialValue = AppSettingsPreferences(),
+    )
+    val savedIftaEntries by prefStore.iftaWorksheetEntriesFlow.collectAsStateWithLifecycle(
+        initialValue = emptyList(),
+    )
+    val loadedDriverProfile = (uiState as? UiState.Success)?.data?.driverProfile
+    val headerAvatarBitmap = rememberReceiptImageBitmap(loadedDriverProfile?.photoBase64)
+    val headerDriverName = loadedDriverProfile?.fullName?.takeIf { it.isNotBlank() }
+        ?: currentUser?.displayName?.takeIf { it.isNotBlank() }
+        ?: if (isDemoMode) DEMO_DISPLAY_NAME else "Truck Ledger Driver"
 
     LaunchedEffect(carrierInvoiceProfile.clampedPaymentTermsDays) {
         viewModel.updateInvoicePaymentTermsDays(carrierInvoiceProfile.clampedPaymentTermsDays)
@@ -264,7 +360,11 @@ fun MainShell(
     var showNavDropdown by remember { mutableStateOf(false) }
     var showGlobalSearch by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
+    var isDemoSigningIn by remember { mutableStateOf(false) }
     var showAiAdvisorSheet by remember { mutableStateOf(false) }
+    var showRoadModeCustomizerSheet by remember { mutableStateOf(false) }
+    var isExportingRoadBriefPdf by remember { mutableStateOf(false) }
+    var isExportingDvirPdf by remember { mutableStateOf(false) }
     var aiHubInitialTab by remember { mutableStateOf(AiHubTab.CHAT) }
     var aiHubInitialRole by remember { mutableStateOf<AiChatRole?>(null) }
 
@@ -278,6 +378,16 @@ fun MainShell(
     var editingEarning by remember { mutableStateOf<Earning?>(null) }
     var presetEarningCategory by remember { mutableStateOf(EarningCategory.FREIGHT_LOAD) }
     var presetEarningTruckId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(earningParseState, showEarningSheet, appSettings.autoOpenScanSheet) {
+        val parsed = earningParseState as? EarningParseState.Success ?: return@LaunchedEffect
+        if (!showEarningSheet && appSettings.autoOpenScanSheet) {
+            editingEarning = null
+            presetEarningCategory = parsed.draft.category
+            presetEarningTruckId = (uiState as? UiState.Success)?.data?.selectedTruckId
+            showEarningSheet = true
+        }
+    }
 
     var showTruckSheet by remember { mutableStateOf(false) }
     var editingTruck by remember { mutableStateOf<Truck?>(null) }
@@ -416,43 +526,69 @@ fun MainShell(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            ) { snackbarData ->
+                SlideUpToastBanner(message = snackbarData.visuals.message)
+            }
+        },
         topBar = {
+            val isSecondaryScreen = !selectedTab.isPrimaryBottomNav
+            Column(modifier = Modifier.fillMaxWidth()) {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     titleContentColor = MaterialTheme.colorScheme.onBackground,
                 ),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center,
+                navigationIcon = {
+                    if (isSecondaryScreen) {
+                        IconButton(
+                            onClick = { selectedTab = MainTab.OVERVIEW },
+                            modifier = Modifier.testTag("top_bar_back_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.LocalShipping,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(19.dp),
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to Overview",
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
-                        Column {
+                    }
+                },
+                title = {
+                    if (selectedTab == MainTab.OVERVIEW) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocalShipping,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
                             Text(
                                 text = stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = stringResource(selectedTab.labelRes),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    } else {
+                        Text(
+                            text = stringResource(selectedTab.labelRes),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 },
                 actions = {
@@ -482,54 +618,38 @@ fun MainShell(
                         )
                     }
 
-                    // Combined Upper-Right More Tools & Profile Dropdown Menu
-                    val isSecondaryTabActive = !selectedTab.isPrimaryBottomNav
-                    Box(modifier = Modifier.padding(end = 6.dp)) {
-                        Surface(
+                    // Clean circular avatar account menu button (48dp touch target)
+                    Box {
+                        IconButton(
                             onClick = { showNavDropdown = true },
-                            shape = RoundedCornerShape(24.dp),
-                            color = if (isSecondaryTabActive) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            modifier = Modifier
-                                .border(
-                                    1.dp,
-                                    if (isSecondaryTabActive) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    },
-                                    RoundedCornerShape(24.dp),
-                                )
-                                .testTag("account_menu_button"),
+                            modifier = Modifier.testTag("account_menu_button"),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(
-                                    start = 10.dp,
-                                    end = 6.dp,
-                                    top = 6.dp,
-                                    bottom = 6.dp,
-                                ),
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .border(
+                                        1.5.dp,
+                                        if (selectedTab == MainTab.DRIVER_PROFILE || selectedTab == MainTab.SETTINGS) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        CircleShape,
+                                    ),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Menu,
-                                    contentDescription = "Open navigation and profile menu",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    val initial = currentUser.displayName?.firstOrNull()?.uppercaseChar()
-                                        ?: currentUser.email?.firstOrNull()?.uppercaseChar()
+                                if (headerAvatarBitmap != null) {
+                                    Image(
+                                        bitmap = headerAvatarBitmap,
+                                        contentDescription = stringResource(R.string.cd_driver_avatar),
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    val initial = headerDriverName.firstOrNull()?.uppercaseChar()
+                                        ?: currentUser?.email?.firstOrNull()?.uppercaseChar()
                                     if (initial != null) {
                                         Text(
                                             text = initial.toString(),
@@ -546,12 +666,6 @@ fun MainShell(
                                         )
                                     }
                                 }
-                                Icon(
-                                    imageVector = Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
                             }
                         }
 
@@ -563,22 +677,57 @@ fun MainShell(
                                 .widthIn(min = 240.dp)
                                 .testTag("top_right_nav_dropdown"),
                         ) {
-                            // Profile Header inside Dropdown
-                            Column(
+                            // Profile Header inside Dropdown (taps directly into Driver Profile)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .heightIn(min = 56.dp)
+                                    .clickable {
+                                        selectedTab = MainTab.DRIVER_PROFILE
+                                        showNavDropdown = false
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .testTag("nav_menu_profile_header"),
                             ) {
-                                Text(
-                                    text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "Truck Ledger Driver",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                currentUser.email?.let { email ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (headerAvatarBitmap != null) {
+                                        Image(
+                                            bitmap = headerAvatarBitmap,
+                                            contentDescription = stringResource(R.string.cd_driver_avatar),
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = headerDriverName.take(1).uppercase(),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = email,
+                                        text = headerDriverName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (isDemoMode) {
+                                            stringResource(R.string.demo_mode_menu_subtitle)
+                                        } else {
+                                            currentUser?.email ?: "Edit Driver Profile"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -589,66 +738,69 @@ fun MainShell(
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-                            // Secondary Tools: Bills, Fleet, MPG & Fuel Calc, Tax & IFTA Reports
-                            Text(
-                                text = "TOOLS & MORE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.nav_tools_hub),
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GridView,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                onClick = {
+                                    selectedTab = MainTab.TOOLS_HUB
+                                    showNavDropdown = false
+                                },
+                                modifier = Modifier.testTag("nav_menu_tools_hub"),
                             )
-                            SECONDARY_MENU_TABS.forEach { tab ->
-                                val isSelected = selectedTab == tab
-                                DropdownMenuItem(
-                                    text = {
+
+                            val activeTruckCountForMenu = (uiState as? UiState.Success)?.data?.trucks?.count { !it.archived } ?: 0
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Fleet & Unit P&L",
+                                        fontWeight = if (selectedTab == MainTab.FLEET) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selectedTab == MainTab.FLEET) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocalShipping,
+                                        contentDescription = null,
+                                        tint = if (selectedTab == MainTab.FLEET) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                },
+                                trailingIcon = if (activeTruckCountForMenu > 0) {
+                                    {
                                         Text(
-                                            text = stringResource(tab.labelRes),
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
+                                            text = "$activeTruckCountForMenu",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
                                         )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = null,
-                                            tint = if (isSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        )
-                                    },
-                                    trailingIcon = if (isSelected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = "Current section",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    onClick = {
-                                        selectedTab = tab
-                                        showNavDropdown = false
-                                    },
-                                    modifier = Modifier
-                                        .background(
-                                            if (isSelected) {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                            } else {
-                                                androidx.compose.ui.graphics.Color.Transparent
-                                            }
-                                        )
-                                        .testTag("nav_menu_${tab.route}"),
-                                )
-                            }
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    selectedTab = MainTab.FLEET
+                                    showNavDropdown = false
+                                },
+                                modifier = Modifier.testTag("nav_menu_fleet"),
+                            )
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
@@ -726,16 +878,138 @@ fun MainShell(
                                 )
                             }
 
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                            // Profile & Sign Out item
+                            // 1-Tap Theme, Colors & Fonts Studio Shortcut
                             DropdownMenuItem(
-                                text = { Text("Profile & Sign Out") },
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = stringResource(R.string.nav_menu_theme_studio),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "${if (themeAppearance.useDynamicColor) "Material You" else themeAppearance.accentPalette.label} · ${themeAppearance.fontPreset.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.AccountCircle,
+                                        imageVector = Icons.Rounded.Palette,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                },
+                                trailingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (themeAppearance.useDynamicColor) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    Color(themeAppearance.accentPalette.swatchHex)
+                                                }
+                                            )
+                                            .border(
+                                                width = 1.dp,
+                                                color = MaterialTheme.colorScheme.outlineVariant,
+                                                shape = CircleShape,
+                                            ),
+                                    )
+                                },
+                                onClick = {
+                                    selectedTab = MainTab.SETTINGS
+                                    showNavDropdown = false
+                                },
+                                modifier = Modifier.testTag("nav_menu_theme_studio"),
+                            )
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                            // Driver Profile, App Settings & Sign Out
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.nav_driver_profile),
+                                        fontWeight = if (selectedTab == MainTab.DRIVER_PROFILE) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selectedTab == MainTab.DRIVER_PROFILE) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Person,
+                                        contentDescription = null,
+                                        tint = if (selectedTab == MainTab.DRIVER_PROFILE) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                },
+                                onClick = {
+                                    selectedTab = MainTab.DRIVER_PROFILE
+                                    showNavDropdown = false
+                                },
+                                modifier = Modifier.testTag("nav_menu_driver_profile"),
+                            )
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.nav_settings),
+                                        fontWeight = if (selectedTab == MainTab.SETTINGS) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selectedTab == MainTab.SETTINGS) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Settings,
+                                        contentDescription = null,
+                                        tint = if (selectedTab == MainTab.SETTINGS) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                },
+                                onClick = {
+                                    selectedTab = MainTab.SETTINGS
+                                    showNavDropdown = false
+                                },
+                                modifier = Modifier.testTag("nav_menu_settings"),
+                            )
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(
+                                            if (isDemoMode) R.string.demo_mode_sign_in_or_exit else R.string.sign_out
+                                        ),
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isDemoMode) Icons.Rounded.Login else Icons.Rounded.Logout,
+                                        contentDescription = null,
+                                        tint = if (isDemoMode) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                     )
                                 },
                                 onClick = {
@@ -748,6 +1022,36 @@ fun MainShell(
                     }
                 },
             )
+            if (isDemoMode) {
+                DemoModeIndicatorBanner(
+                    isSigningIn = isDemoSigningIn,
+                    onBannerClick = { showAccountDialog = true },
+                    onSignInClick = {
+                        if (!isDemoSigningIn) {
+                            isDemoSigningIn = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isDemoSigningIn = false
+                                },
+                                onAuthError = { msg ->
+                                    isDemoSigningIn = false
+                                    viewModel.showMessage(msg)
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isDemoSigningIn = false
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+            if (!isDemoMode && !isDeviceOnline) {
+                OfflineQueueIndicatorBanner()
+            }
+            }
         },
         bottomBar = {
             NavigationBar(
@@ -788,8 +1092,13 @@ fun MainShell(
         },
         floatingActionButton = {
                     if (selectedTab != MainTab.REPORTS &&
+                        selectedTab != MainTab.IFTA_CALCULATOR &&
                         selectedTab != MainTab.LOAD_QUOTE &&
-                        selectedTab != MainTab.DRIVER_SETTLEMENTS
+                        selectedTab != MainTab.DRIVER_SETTLEMENTS &&
+                        selectedTab != MainTab.DVIR_INSPECTION &&
+                        selectedTab != MainTab.TOOLS_HUB &&
+                        selectedTab != MainTab.DRIVER_PROFILE &&
+                        selectedTab != MainTab.SETTINGS
                     ) {
                         val isEarningsTab = selectedTab == MainTab.EARNINGS || selectedTab == MainTab.BROKERS
                         ExtendedFloatingActionButton(
@@ -904,7 +1213,16 @@ fun MainShell(
 
                         is UiState.Success -> {
                             val data = state.data
-                            when (selectedTab) {
+                            AnimatedContent(
+                                targetState = selectedTab,
+                                transitionSpec = {
+                                    (fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) +
+                                        slideInVertically(tween(durationMillis = 180, easing = FastOutSlowInEasing)) { it / 28 })
+                                        .togetherWith(fadeOut(tween(durationMillis = 150)))
+                                },
+                                label = "main_tab_transition",
+                            ) { activeTab ->
+                            when (activeTab) {
                                 MainTab.OVERVIEW -> OverviewScreen(
                                     data = data,
                                     onPreviousMonth = viewModel::selectPreviousMonth,
@@ -943,11 +1261,38 @@ fun MainShell(
                                     onOpenReserves = { selectedTab = MainTab.RESERVES },
                                     onOpenBrokers = { selectedTab = MainTab.BROKERS },
                                     onOpenCabCardVault = { selectedTab = MainTab.VAULT },
+                                    onOpenDvir = { selectedTab = MainTab.DVIR_INSPECTION },
                                     onSelectPeriodMode = viewModel::selectPeriodMode,
                                     isRoadView = isOverviewRoadView,
                                     onToggleRoadView = { enabled ->
                                         scope.launch { prefStore.setOverviewRoadView(enabled) }
                                     },
+                                    roadModeConfig = roadModeConfig,
+                                    onRoadQuickAction = { action ->
+                                        when (action) {
+                                            RoadQuickAction.LOG_FUEL -> openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId)
+                                            RoadQuickAction.LOG_LOAD -> openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId)
+                                            RoadQuickAction.LOG_EXPENSE -> openNewExpense(ExpenseCategory.OTHER, data.selectedTruckId)
+                                            RoadQuickAction.QUOTE_LOAD -> {
+                                                calculatorMode = CalculatorHubMode.LOAD_QUOTE
+                                                selectedTab = MainTab.LOAD_QUOTE
+                                            }
+                                            RoadQuickAction.CAB_CARD_VAULT -> selectedTab = MainTab.VAULT
+                                            RoadQuickAction.DVIR_INSPECTION -> selectedTab = MainTab.DVIR_INSPECTION
+                                            RoadQuickAction.BROKERS_INVOICES -> selectedTab = MainTab.BROKERS
+                                            RoadQuickAction.DRIVER_SETTLEMENTS -> selectedTab = MainTab.DRIVER_SETTLEMENTS
+                                            RoadQuickAction.MAINTENANCE_DOT -> selectedTab = MainTab.MAINTENANCE
+                                            RoadQuickAction.TAX_IFTA_REPORTS -> selectedTab = MainTab.REPORTS
+                                            RoadQuickAction.IFTA_CALCULATOR -> selectedTab = MainTab.IFTA_CALCULATOR
+                                            RoadQuickAction.AI_HUB -> {
+                                                aiHubInitialTab = AiHubTab.CHAT
+                                                aiHubInitialRole = null
+                                                showAiAdvisorSheet = true
+                                            }
+                                        }
+                                    },
+                                    onOpenToolsHub = { selectedTab = MainTab.TOOLS_HUB },
+                                    onOpenCustomizeRoadMode = { showRoadModeCustomizerSheet = true },
                                     onOpenAddExpense = { openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId) },
                                     onOpenAddEarning = {
                                         openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId)
@@ -1018,6 +1363,151 @@ fun MainShell(
                                         )
                                     },
                                     onLoadMoreEarnings = viewModel::loadMoreEarnings,
+                                    earningParseState = earningParseState,
+                                    onScanEarningBitmap = aiViewModel::parseEarningImage,
+                                    onScanEarningDocument = aiViewModel::parseEarningDocument,
+                                    onQuickParseEarningNote = aiViewModel::parseEarningNote,
+                                    onClearEarningParseError = aiViewModel::resetEarningParseState,
+                                )
+
+                                MainTab.TOOLS_HUB -> ToolsHubScreen(
+                                    data = data,
+                                    roadModeConfig = roadModeConfig,
+                                    isRoadView = isOverviewRoadView,
+                                    roadAuditState = roadAuditState,
+                                    isExportingPdf = isExportingRoadBriefPdf,
+                                    onApplyPreset = { preset ->
+                                        scope.launch {
+                                            prefStore.saveRoadModeConfig(preset.toConfig(roadModeConfig.cabFocusNote))
+                                            prefStore.setOverviewRoadView(true)
+                                            viewModel.showMessage("${preset.label} preset active")
+                                        }
+                                    },
+                                    onOpenCustomizeRoadHome = { showRoadModeCustomizerSheet = true },
+                                    onTogglePinTool = { routeKey ->
+                                        scope.launch { prefStore.togglePinnedToolRoute(routeKey) }
+                                    },
+                                    onExportRoadBriefPdf = {
+                                        if (!isExportingRoadBriefPdf) {
+                                            isExportingRoadBriefPdf = true
+                                            scope.launch {
+                                                val result = RoadBriefExporter.exportAndShareRoadBriefPdf(
+                                                    context = context,
+                                                    config = roadModeConfig,
+                                                    fleetData = data,
+                                                    carrierProfile = carrierInvoiceProfile,
+                                                    aiAudit = roadAuditState.result,
+                                                )
+                                                isExportingRoadBriefPdf = false
+                                                result.fold(
+                                                    onSuccess = { file ->
+                                                        viewModel.showMessage("Road Brief PDF ready: $file")
+                                                    },
+                                                    onFailure = { e ->
+                                                        viewModel.showMessage(
+                                                            e.localizedMessage ?: "Failed to generate Road Brief PDF"
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onRunAiRoadAudit = {
+                                        aiViewModel.runRoadOperationsAudit(roadModeConfig, data)
+                                    },
+                                    onClearAiRoadAudit = aiViewModel::clearRoadAudit,
+                                    onQuickLogFuel = { openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId) },
+                                    onQuickLogLoad = { openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId) },
+                                    onQuickLogExpense = { openNewExpense(ExpenseCategory.OTHER, data.selectedTruckId) },
+                                    onOpenScanRateCon = { selectedTab = MainTab.EARNINGS },
+                                    onOpenCostCalculator = {
+                                        calculatorMode = CalculatorHubMode.COST_CPM
+                                        selectedTab = MainTab.LOAD_QUOTE
+                                    },
+                                    onOpenFuelCalculator = {
+                                        calculatorMode = CalculatorHubMode.FUEL_MPG
+                                        selectedTab = MainTab.LOAD_QUOTE
+                                    },
+                                    onOpenBrokers = { selectedTab = MainTab.BROKERS },
+                                    onOpenDriverSettlements = { selectedTab = MainTab.DRIVER_SETTLEMENTS },
+                                    onOpenReserves = { selectedTab = MainTab.RESERVES },
+                                    onOpenBills = { selectedTab = MainTab.BILLS },
+                                    onOpenReports = { selectedTab = MainTab.REPORTS },
+                                    onOpenIftaCalculator = { selectedTab = MainTab.IFTA_CALCULATOR },
+                                    onOpenCabCardVault = { selectedTab = MainTab.VAULT },
+                                    onOpenMaintenance = { selectedTab = MainTab.MAINTENANCE },
+                                    onOpenFleet = { selectedTab = MainTab.FLEET },
+                                    onOpenAiHub = {
+                                        aiHubInitialTab = AiHubTab.CHAT
+                                        aiHubInitialRole = null
+                                        showAiAdvisorSheet = true
+                                    },
+                                    onOpenDvir = { selectedTab = MainTab.DVIR_INSPECTION },
+                                    onOpenDriverProfile = { selectedTab = MainTab.DRIVER_PROFILE },
+                                    onOpenSettings = { selectedTab = MainTab.SETTINGS },
+                                )
+
+                                MainTab.DVIR_INSPECTION -> DvirInspectionScreen(
+                                    data = data,
+                                    dvirTipsState = dvirTipsState,
+                                    isSaving = isSaving,
+                                    isExportingPdf = isExportingDvirPdf,
+                                    onSaveDvir = { inspection, onSaved ->
+                                        viewModel.saveDvirInspection(
+                                            inspection = inspection,
+                                            isEdit = false,
+                                            onSuccess = { onSaved() },
+                                        )
+                                    },
+                                    onMarkCorrected = { inspectionId, notes, mechanic, onDone ->
+                                        viewModel.markDvirDefectsCorrected(
+                                            inspectionId = inspectionId,
+                                            correctiveActionNotes = notes,
+                                            mechanicSignOff = mechanic,
+                                            onSuccess = onDone,
+                                        )
+                                    },
+                                    onDeleteDvir = { inspectionId ->
+                                        viewModel.deleteDvirInspection(inspectionId)
+                                    },
+                                    onCreatePmTask = { inspection ->
+                                        viewModel.createMaintenanceTaskFromDvir(inspection)
+                                    },
+                                    onSharePdf = { inspection, truck ->
+                                        if (!isExportingDvirPdf) {
+                                            isExportingDvirPdf = true
+                                            scope.launch {
+                                                val result = DvirPdfExporter.exportAndShareDvirPdf(
+                                                    context = context,
+                                                    inspection = inspection,
+                                                    truck = truck,
+                                                    carrierProfile = carrierInvoiceProfile,
+                                                    driverProfile = data.driverProfile,
+                                                    aiTips = dvirTipsState.result,
+                                                )
+                                                isExportingDvirPdf = false
+                                                result.fold(
+                                                    onSuccess = { file ->
+                                                        viewModel.showMessage("DVIR PDF ready: $file")
+                                                    },
+                                                    onFailure = { e ->
+                                                        viewModel.showMessage(
+                                                            e.localizedMessage ?: "Failed to generate DVIR PDF"
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onRunAiTips = { inspection, truck, openPm ->
+                                        aiViewModel.runDvirAiTips(
+                                            inspection = inspection,
+                                            truck = truck,
+                                            openMaintenanceForTruck = openPm,
+                                        )
+                                    },
+                                    onClearAiTips = aiViewModel::clearDvirAiTips,
+                                    onShowMessage = viewModel::showMessage,
                                 )
 
                                 MainTab.RESERVES -> ReservesScreen(
@@ -1363,6 +1853,21 @@ fun MainShell(
                                     onShowMessage = viewModel::showMessage,
                                 )
 
+                                MainTab.IFTA_CALCULATOR -> IftaCalculatorScreen(
+                                    data = data,
+                                    savedEntries = savedIftaEntries,
+                                    carrierName = data.driverProfile.companyName
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: carrierInvoiceProfile.companyName,
+                                    onSaveEntries = { updated ->
+                                        scope.launch {
+                                            prefStore.saveIftaWorksheetEntries(updated)
+                                        }
+                                    },
+                                    onSelectPeriodMode = viewModel::selectPeriodMode,
+                                    onShowMessage = viewModel::showMessage,
+                                )
+
                                 MainTab.REPORTS -> ReportsScreen(
                                     data = data,
                                     onSelectPeriodMode = viewModel::selectPeriodMode,
@@ -1375,8 +1880,76 @@ fun MainShell(
                                         openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId)
                                     },
                                     onOpenCabCardVault = { selectedTab = MainTab.VAULT },
+                                    onOpenDvir = { selectedTab = MainTab.DVIR_INSPECTION },
+                                    onOpenIftaCalculator = { selectedTab = MainTab.IFTA_CALCULATOR },
                                     onShowMessage = viewModel::showMessage,
                                 )
+
+                                MainTab.DRIVER_PROFILE -> DriverProfileScreen(
+                                    driverProfile = data.driverProfile,
+                                    carrierProfile = carrierInvoiceProfile,
+                                    userDisplayName = currentUser?.displayName.orEmpty().ifBlank {
+                                        if (isDemoMode) DEMO_DISPLAY_NAME else ""
+                                    },
+                                    userEmail = currentUser?.email.orEmpty(),
+                                    alertLeadDays = appSettings.alertLeadDays,
+                                    isSaving = isSaving,
+                                    onSaveProfile = { updatedProfile, syncToCarrierInvoice ->
+                                        viewModel.saveDriverProfile(updatedProfile) {
+                                            if (syncToCarrierInvoice) {
+                                                scope.launch {
+                                                    prefStore.saveCarrierInvoiceProfile(
+                                                        carrierInvoiceProfile.copy(
+                                                            companyName = updatedProfile.companyName.orEmpty(),
+                                                            mcNumber = updatedProfile.mcNumber.orEmpty(),
+                                                            dotNumber = updatedProfile.dotNumber.orEmpty(),
+                                                            remitEmail = updatedProfile.email.orEmpty(),
+                                                            remitPhone = updatedProfile.phone.orEmpty(),
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onOpenSettings = { selectedTab = MainTab.SETTINGS },
+                                    onShowMessage = viewModel::showMessage,
+                                )
+
+                                MainTab.SETTINGS -> SettingsScreen(
+                                    themeMode = themeMode,
+                                    isDarkTheme = isDarkTheme,
+                                    onSelectThemeMode = onSelectThemeMode,
+                                    themeAppearance = themeAppearance,
+                                    onUpdateThemeAppearance = onUpdateThemeAppearance,
+                                    onResetThemeAppearance = onResetThemeAppearance,
+                                    isRoadModeOverview = isOverviewRoadView,
+                                    onToggleRoadModeOverview = { enabled ->
+                                        scope.launch { prefStore.setOverviewRoadView(enabled) }
+                                    },
+                                    onOpenRoadModeCustomizer = { showRoadModeCustomizerSheet = true },
+                                    appSettings = appSettings,
+                                    onUpdateAppSettings = { updated ->
+                                        scope.launch { prefStore.saveAppSettings(updated) }
+                                    },
+                                    carrierProfile = carrierInvoiceProfile,
+                                    onUpdatePaymentTermsDays = { days ->
+                                        scope.launch {
+                                            prefStore.saveCarrierInvoiceProfile(
+                                                carrierInvoiceProfile.copy(paymentTermsDays = days)
+                                            )
+                                        }
+                                    },
+                                    driverProfile = data.driverProfile,
+                                    userDisplayName = currentUser?.displayName.orEmpty().ifBlank {
+                                        if (isDemoMode) DEMO_DISPLAY_NAME else ""
+                                    },
+                                    userEmail = currentUser?.email.orEmpty(),
+                                    isDemoMode = isDemoMode,
+                                    onOpenDriverProfile = { selectedTab = MainTab.DRIVER_PROFILE },
+                                    onRequestSignOut = { showAccountDialog = true },
+                                    onShowMessage = viewModel::showMessage,
+                                )
+                            }
                             }
 
                             // Global Instant Search Overlay
@@ -1463,24 +2036,49 @@ fun MainShell(
                                     initialTruckId = presetEarningTruckId,
                                     trucks = data.trucks,
                                     isSaving = isSaving,
+                                    defaultDriverSplitPercent = appSettings.defaultDriverSplitPercent,
                                     prefillDraft = earningPrefillDraft,
                                     onConsumePrefill = aiViewModel::clearEarningDraft,
+                                    earningParseState = earningParseState,
+                                    onScanEarningBitmap = aiViewModel::parseEarningImage,
+                                    onScanEarningDocument = aiViewModel::parseEarningDocument,
+                                    onQuickParseEarningNote = aiViewModel::parseEarningNote,
+                                    onConsumeParseState = aiViewModel::resetEarningParseState,
                                     onDismiss = {
                                         aiViewModel.clearEarningDraft()
+                                        aiViewModel.resetEarningParseState()
                                         showEarningSheet = false
                                     },
                                     onSave = { earning, isEdit ->
                                         viewModel.saveEarning(earning, isEdit) {
                                             aiViewModel.clearEarningDraft()
+                                            aiViewModel.resetEarningParseState()
                                             showEarningSheet = false
                                         }
                                     },
                                     onDelete = { earningId ->
                                         viewModel.deleteEarning(earningId) {
                                             aiViewModel.clearEarningDraft()
+                                            aiViewModel.resetEarningParseState()
                                             showEarningSheet = false
                                         }
                                     },
+                                )
+                            }
+
+                            if (showRoadModeCustomizerSheet) {
+                                RoadModeCustomizerSheet(
+                                    currentConfig = roadModeConfig,
+                                    isRoadViewActive = isOverviewRoadView,
+                                    onSave = { updatedConfig, enableRoadView ->
+                                        scope.launch {
+                                            prefStore.saveRoadModeConfig(updatedConfig)
+                                            prefStore.setOverviewRoadView(enableRoadView)
+                                            showRoadModeCustomizerSheet = false
+                                            viewModel.showMessage("Road Mode Home updated")
+                                        }
+                                    },
+                                    onDismiss = { showRoadModeCustomizerSheet = false },
                                 )
                             }
 
@@ -1772,55 +2370,348 @@ fun MainShell(
             }
 
     if (showAccountDialog) {
-        AlertDialog(
-            onDismissRequest = { showAccountDialog = false },
-            title = { Text("Account") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    currentUser.displayName?.takeIf { it.isNotBlank() }?.let {
-                        Text(text = it, style = MaterialTheme.typography.titleMedium)
-                    }
-                    currentUser.email?.let {
+        if (isDemoMode) {
+            AlertDialog(
+                onDismissRequest = { showAccountDialog = false },
+                title = { Text(stringResource(R.string.demo_mode_dialog_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = it,
+                            text = stringResource(R.string.demo_mode_dialog_body),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Your trucks, expenses, and recurring monthly bills are securely synced to this Google account.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showAccountDialog = false
-                        signOutUser(
-                            credentialManager = credentialManager,
-                            scope = scope,
-                            onSignOutComplete = onSignedOut,
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isDemoSigningIn,
+                        onClick = {
+                            showAccountDialog = false
+                            isDemoSigningIn = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isDemoSigningIn = false
+                                },
+                                onAuthError = { msg ->
+                                    isDemoSigningIn = false
+                                    viewModel.showMessage(msg)
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isDemoSigningIn = false
+                                },
+                            )
+                        },
+                        modifier = Modifier.testTag("demo_dialog_sign_in_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Login,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
                         )
-                    },
-                    modifier = Modifier.testTag("confirm_sign_out_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Logout,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.sign_out))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAccountDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.sign_in_with_google))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showAccountDialog = false
+                            onSignedOut()
+                        },
+                        modifier = Modifier.testTag("demo_dialog_exit_button"),
+                    ) {
+                        Text(stringResource(R.string.demo_mode_exit_cta))
+                    }
+                },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { showAccountDialog = false },
+                title = { Text("Account") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        currentUser?.displayName?.takeIf { it.isNotBlank() }?.let {
+                            Text(text = it, style = MaterialTheme.typography.titleMedium)
+                        }
+                        currentUser?.email?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Your trucks, expenses, and recurring monthly bills are securely synced to this Google account.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showAccountDialog = false
+                            signOutUser(
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onSignOutComplete = onSignedOut,
+                            )
+                        },
+                        modifier = Modifier.testTag("confirm_sign_out_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Logout,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.sign_out))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showAccountDialog = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
+            )
+        }
     }
 }
+
+@Composable
+private fun SlideUpToastBanner(message: String) {
+    var visible by remember(message) { mutableStateOf(false) }
+    LaunchedEffect(message) { visible = true }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(durationMillis = 160, easing = FastOutSlowInEasing)) +
+            slideInVertically(tween(durationMillis = 180, easing = FastOutSlowInEasing)) { it / 2 },
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .testTag("toast_banner"),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = com.example.ui.theme.DieselEmeraldDark,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DemoModeIndicatorBanner(
+    isSigningIn: Boolean,
+    onBannerClick: () -> Unit,
+    onSignInClick: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("demo_mode_banner"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(onClick = onBannerClick)
+                    .padding(start = 16.dp, end = 8.dp),
+            ) {
+                Surface(
+                    color = com.example.ui.theme.WarningAmber.copy(alpha = 0.2f),
+                    contentColor = com.example.ui.theme.WarningAmber,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.border(
+                        1.dp,
+                        com.example.ui.theme.WarningAmber.copy(alpha = 0.45f),
+                        RoundedCornerShape(8.dp),
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(R.string.demo_mode_badge),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            letterSpacing = 0.8.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        ),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                    )
+                }
+
+                Text(
+                    text = stringResource(R.string.demo_mode_banner_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+
+                TextButton(
+                    onClick = onSignInClick,
+                    enabled = !isSigningIn,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("demo_banner_sign_in_button"),
+                ) {
+                    if (isSigningIn) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Login,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.demo_mode_sign_in_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberIsDeviceOnline(context: Context): Boolean {
+    val connectivityManager = remember(context) {
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    }
+
+    fun checkCurrentlyOnline(): Boolean {
+        val cm = connectivityManager ?: return true
+        return runCatching {
+            val activeNetwork = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
+    }
+
+    var isOnline by remember(connectivityManager) { mutableStateOf(checkCurrentlyOnline()) }
+
+    DisposableEffect(connectivityManager) {
+        val cm = connectivityManager
+        if (cm == null) {
+            onDispose {}
+        } else {
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    isOnline = true
+                }
+
+                override fun onLost(network: Network) {
+                    isOnline = checkCurrentlyOnline()
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities,
+                ) {
+                    isOnline = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }
+            }
+            val registered = runCatching {
+                cm.registerDefaultNetworkCallback(callback)
+                true
+            }.getOrDefault(false)
+            onDispose {
+                if (registered) {
+                    runCatching { cm.unregisterNetworkCallback(callback) }
+                }
+            }
+        }
+    }
+    return isOnline
+}
+
+@Composable
+private fun OfflineQueueIndicatorBanner() {
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("offline_queue_banner"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudOff,
+                    contentDescription = "Offline mode active",
+                    modifier = Modifier.size(18.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Offline Mode · Local Sync Queue Active",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "New fuel, loads, and DVIR entries save on-device and auto-sync when signal returns.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.88f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
+            )
+        }
+    }
+}
+

@@ -44,6 +44,7 @@ import com.example.R
 import com.example.data.Truck
 import com.example.data.formatDollarsInput
 import com.example.data.parseDollarsToCents
+import com.example.ui.components.TactilePrimaryButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -276,7 +277,9 @@ fun TruckFormSheet(
                 )
             }
 
-            Button(
+            TactilePrimaryButton(
+                text = if (isEdit) "Save Truck" else "Add Truck",
+                isLoading = isSaving,
                 onClick = {
                     val cleanName = name.trim()
                     val parsedYear = yearText.trim().toLongOrNull()
@@ -309,27 +312,10 @@ fun TruckFormSheet(
                         }
                     }
                 },
-                enabled = !isSaving,
-                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
                     .testTag("truck_form_save_button"),
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Text(
-                        text = if (isEdit) "Save Truck" else "Add Truck",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
+            )
         }
     }
 

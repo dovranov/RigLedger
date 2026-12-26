@@ -72,6 +72,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.example.R
+import com.example.data.MAX_PROFILE_AVATAR_BASE64_LENGTH
 import com.example.data.MAX_RECEIPT_BASE64_LENGTH
 import com.example.ui.theme.AsphaltDeep
 import com.example.ui.theme.HighwayAmberBright
@@ -82,10 +83,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val RECEIPT_MAX_EDGE_PX = 960
 private const val RECEIPT_TARGET_BASE64_LEN = 360_000
+private const val AVATAR_MAX_EDGE_PX = 320
+private const val AVATAR_TARGET_BASE64_LEN = 180_000
 
 fun createReceiptCaptureFileAndUri(context: Context): Pair<File, Uri>? {
     return try {
@@ -157,6 +161,45 @@ fun encodeReceiptBitmapToBase64(source: Bitmap): String? {
         encoded?.takeIf { it.length <= MAX_RECEIPT_BASE64_LENGTH }
     } catch (_: Exception) {
         null
+    }
+}
+
+fun encodeAvatarBitmapToBase64(source: Bitmap): String? {
+    var cropped: Bitmap? = null
+    var scaled: Bitmap? = null
+    return try {
+        val side = min(source.width, source.height).coerceAtLeast(1)
+        val xOffset = ((source.width - side) / 2).coerceAtLeast(0)
+        val yOffset = ((source.height - side) / 2).coerceAtLeast(0)
+        cropped = if (source.width != source.height) {
+            Bitmap.createBitmap(source, xOffset, yOffset, side, side)
+        } else {
+            source
+        }
+        scaled = if (side > AVATAR_MAX_EDGE_PX) {
+            Bitmap.createScaledBitmap(cropped, AVATAR_MAX_EDGE_PX, AVATAR_MAX_EDGE_PX, true)
+        } else {
+            cropped
+        }
+        val qualities = intArrayOf(84, 72, 60, 48)
+        var encoded: String? = null
+        for (q in qualities) {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+            val candidate = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            encoded = candidate
+            if (candidate.length <= AVATAR_TARGET_BASE64_LEN) break
+        }
+        encoded?.takeIf { it.length <= MAX_PROFILE_AVATAR_BASE64_LENGTH }
+    } catch (_: Exception) {
+        null
+    } finally {
+        if (scaled != null && scaled !== cropped && scaled !== source) {
+            scaled.recycle()
+        }
+        if (cropped != null && cropped !== source) {
+            cropped.recycle()
+        }
     }
 }
 

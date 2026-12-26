@@ -12,11 +12,117 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
-enum class ThemeMode {
-    SYSTEM,
-    LIGHT,
-    DARK,
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Day"),
+    DARK("Night");
+
+    companion object {
+        fun fromRaw(raw: String?): ThemeMode =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: DARK
+    }
 }
+
+enum class AppAccentPalette(
+    val label: String,
+    val subtitle: String,
+    val swatchHex: Long,
+) {
+    HIGHWAY_AMBER("Highway Amber", "Signature warm diesel gold", 0xFFD96B0F),
+    INTERSTATE_BLUE("Interstate Blue", "Crisp highway shield cobalt", 0xFF1D4ED8),
+    DIESEL_EMERALD("Diesel Emerald", "Profit & dispatch green", 0xFF15803D),
+    PETERBILT_CRIMSON("Cab Crimson", "Classic deep rig red", 0xFFC83A2B),
+    COBALT_TEAL("Freight Teal", "High-clarity marine teal", 0xFF0F766E),
+    CHROME_VIOLET("Night Violet", "Low-glare electric indigo", 0xFF6D28D9);
+
+    companion object {
+        fun fromRaw(raw: String?): AppAccentPalette =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: HIGHWAY_AMBER
+    }
+}
+
+enum class AppFontPreset(
+    val label: String,
+    val subtitle: String,
+) {
+    INDUSTRIAL("Industrial", "Space Grotesk + Plus Jakarta"),
+    HIGHWAY("Highway Sign", "Barlow Interstate grotesk"),
+    MODERN("Modern Clean", "Outfit + Inter crisp UI"),
+    DISPATCH_MONO("Dispatch Mono", "Roboto Mono technical ledger"),
+    SYSTEM("System Classic", "Default Android sans-serif");
+
+    companion object {
+        fun fromRaw(raw: String?): AppFontPreset =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: INDUSTRIAL
+    }
+}
+
+enum class AppTextScale(
+    val label: String,
+    val percentLabel: String,
+    val multiplier: Float,
+) {
+    COMPACT("Compact", "92%", 0.92f),
+    STANDARD("Standard", "100%", 1.00f),
+    LARGE("Large", "112%", 1.12f),
+    CAB_XL("Cab XL", "122%", 1.22f);
+
+    companion object {
+        fun fromRaw(raw: String?): AppTextScale =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: STANDARD
+    }
+}
+
+enum class AppCornerStyle(
+    val label: String,
+    val subtitle: String,
+) {
+    SHARP("Sharp", "Rugged gauges"),
+    BALANCED("Balanced", "Default cards"),
+    ROUNDED("Rounded", "Soft pill feel");
+
+    companion object {
+        fun fromRaw(raw: String?): AppCornerStyle =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: BALANCED
+    }
+}
+
+data class ThemeAppearanceConfig(
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val accentPalette: AppAccentPalette = AppAccentPalette.HIGHWAY_AMBER,
+    val useDynamicColor: Boolean = false,
+    val fontPreset: AppFontPreset = AppFontPreset.INDUSTRIAL,
+    val textScale: AppTextScale = AppTextScale.STANDARD,
+    val cornerStyle: AppCornerStyle = AppCornerStyle.BALANCED,
+    val highContrast: Boolean = false,
+) {
+    val isDefault: Boolean
+        get() = themeMode == ThemeMode.DARK &&
+            accentPalette == AppAccentPalette.HIGHWAY_AMBER &&
+            !useDynamicColor &&
+            fontPreset == AppFontPreset.INDUSTRIAL &&
+            textScale == AppTextScale.STANDARD &&
+            cornerStyle == AppCornerStyle.BALANCED &&
+            !highContrast
+}
+
+enum class DistanceUnit(val label: String, val shortLabel: String) {
+    MILES("Miles (mi)", "mi"),
+    KILOMETERS("Kilometers (km)", "km");
+
+    companion object {
+        fun fromRaw(raw: String?): DistanceUnit =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: MILES
+    }
+}
+
+data class AppSettingsPreferences(
+    val defaultDriverSplitPercent: Double = 80.0,
+    val distanceUnit: DistanceUnit = DistanceUnit.MILES,
+    val alertLeadDays: Int = 30,
+    val autoOpenScanSheet: Boolean = true,
+    val confirmBeforeDelete: Boolean = true,
+)
 
 private val Context.themePreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "rigledger_theme_prefs",
@@ -34,11 +140,27 @@ class ThemePreferenceStore(context: Context) {
             }
         }
         .map { prefs ->
-            when (prefs[KEY_THEME_MODE]) {
-                ThemeMode.LIGHT.name -> ThemeMode.LIGHT
-                ThemeMode.DARK.name -> ThemeMode.DARK
-                else -> ThemeMode.SYSTEM
+            ThemeMode.fromRaw(prefs[KEY_THEME_MODE])
+        }
+
+    val themeAppearanceFlow: Flow<ThemeAppearanceConfig> = appContext.themePreferencesDataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw error
             }
+        }
+        .map { prefs ->
+            ThemeAppearanceConfig(
+                themeMode = ThemeMode.fromRaw(prefs[KEY_THEME_MODE]),
+                accentPalette = AppAccentPalette.fromRaw(prefs[KEY_ACCENT_PALETTE]),
+                useDynamicColor = prefs[KEY_USE_DYNAMIC_COLOR] ?: false,
+                fontPreset = AppFontPreset.fromRaw(prefs[KEY_FONT_PRESET]),
+                textScale = AppTextScale.fromRaw(prefs[KEY_TEXT_SCALE]),
+                cornerStyle = AppCornerStyle.fromRaw(prefs[KEY_CORNER_STYLE]),
+                highContrast = prefs[KEY_HIGH_CONTRAST] ?: false,
+            )
         }
 
     val overviewRoadViewFlow: Flow<Boolean> = appContext.themePreferencesDataStore.data
@@ -109,10 +231,96 @@ class ThemePreferenceStore(context: Context) {
             )
         }
 
-    suspend fun setDarkTheme(enabled: Boolean) {
-        val targetMode = if (enabled) ThemeMode.DARK else ThemeMode.LIGHT
+    val roadModeConfigFlow: Flow<RoadModeConfig> = appContext.themePreferencesDataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs ->
+            val preset = RoadModePreset.fromRaw(prefs[KEY_ROAD_PRESET])
+            val actions = prefs[KEY_ROAD_ACTIONS]
+                ?.split(",")
+                ?.mapNotNull { RoadQuickAction.fromRaw(it) }
+                ?.distinct()
+                ?.take(6)
+                ?.takeIf { it.isNotEmpty() }
+                ?: preset.defaultActions
+            val widgets = prefs[KEY_ROAD_WIDGETS]
+                ?.split(",")
+                ?.mapNotNull { RoadHomeWidget.fromRaw(it) }
+                ?.toSet()
+                ?.takeIf { it.isNotEmpty() }
+                ?: preset.defaultWidgets
+            val pinnedTools = prefs[KEY_TOOLS_PINNED]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: preset.defaultPinnedTools
+            RoadModeConfig(
+                preset = preset,
+                quickActions = actions,
+                visibleWidgets = widgets,
+                bigButtonCabMode = prefs[KEY_ROAD_BIG_BUTTONS] ?: preset.defaultBigButtons,
+                pinnedToolRoutes = pinnedTools,
+                cabFocusNote = prefs[KEY_ROAD_FOCUS_NOTE].orEmpty(),
+            )
+        }
+
+    val appSettingsFlow: Flow<AppSettingsPreferences> = appContext.themePreferencesDataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs ->
+            AppSettingsPreferences(
+                defaultDriverSplitPercent = (prefs[KEY_SETTINGS_DRIVER_SPLIT] ?: 80.0).coerceIn(10.0, 100.0),
+                distanceUnit = DistanceUnit.fromRaw(prefs[KEY_SETTINGS_DISTANCE_UNIT]),
+                alertLeadDays = (prefs[KEY_SETTINGS_ALERT_LEAD_DAYS] ?: 30).coerceIn(7, 90),
+                autoOpenScanSheet = prefs[KEY_SETTINGS_AUTO_OPEN_SCAN] ?: true,
+                confirmBeforeDelete = prefs[KEY_SETTINGS_CONFIRM_DELETE] ?: true,
+            )
+        }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
         appContext.themePreferencesDataStore.edit { prefs ->
-            prefs[KEY_THEME_MODE] = targetMode.name
+            prefs[KEY_THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setDarkTheme(enabled: Boolean) {
+        setThemeMode(if (enabled) ThemeMode.DARK else ThemeMode.LIGHT)
+    }
+
+    suspend fun saveThemeAppearance(config: ThemeAppearanceConfig) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = config.themeMode.name
+            prefs[KEY_ACCENT_PALETTE] = config.accentPalette.name
+            prefs[KEY_USE_DYNAMIC_COLOR] = config.useDynamicColor
+            prefs[KEY_FONT_PRESET] = config.fontPreset.name
+            prefs[KEY_TEXT_SCALE] = config.textScale.name
+            prefs[KEY_CORNER_STYLE] = config.cornerStyle.name
+            prefs[KEY_HIGH_CONTRAST] = config.highContrast
+        }
+    }
+
+    suspend fun resetThemeAppearance() {
+        saveThemeAppearance(ThemeAppearanceConfig())
+    }
+
+    suspend fun saveAppSettings(settings: AppSettingsPreferences) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            prefs[KEY_SETTINGS_DRIVER_SPLIT] = settings.defaultDriverSplitPercent.coerceIn(10.0, 100.0)
+            prefs[KEY_SETTINGS_DISTANCE_UNIT] = settings.distanceUnit.name
+            prefs[KEY_SETTINGS_ALERT_LEAD_DAYS] = settings.alertLeadDays.coerceIn(7, 90)
+            prefs[KEY_SETTINGS_AUTO_OPEN_SCAN] = settings.autoOpenScanSheet
+            prefs[KEY_SETTINGS_CONFIRM_DELETE] = settings.confirmBeforeDelete
         }
     }
 
@@ -161,8 +369,65 @@ class ThemePreferenceStore(context: Context) {
         }
     }
 
+    suspend fun saveRoadModeConfig(config: RoadModeConfig) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            prefs[KEY_ROAD_PRESET] = config.preset.name
+            prefs[KEY_ROAD_ACTIONS] = config.effectiveQuickActions.joinToString(",") { it.name }
+            prefs[KEY_ROAD_WIDGETS] = config.effectiveWidgets.joinToString(",") { it.name }
+            prefs[KEY_ROAD_BIG_BUTTONS] = config.bigButtonCabMode
+            prefs[KEY_TOOLS_PINNED] = config.pinnedToolRoutes
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .take(8)
+                .joinToString(",")
+            prefs[KEY_ROAD_FOCUS_NOTE] = config.cabFocusNote.trim().take(120)
+        }
+    }
+
+    suspend fun togglePinnedToolRoute(route: String) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            val preset = RoadModePreset.fromRaw(prefs[KEY_ROAD_PRESET])
+            val current = prefs[KEY_TOOLS_PINNED]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toMutableSet()
+                ?: preset.defaultPinnedTools.toMutableSet()
+            if (route in current) {
+                current.remove(route)
+            } else {
+                current.add(route)
+            }
+            prefs[KEY_TOOLS_PINNED] = current.take(8).joinToString(",")
+        }
+    }
+
+    val iftaWorksheetEntriesFlow: Flow<List<IftaStateEntry>> = appContext.themePreferencesDataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs ->
+            IftaCalculatorEngine.decodeEntries(prefs[KEY_IFTA_WORKSHEET_ENTRIES])
+        }
+
+    suspend fun saveIftaWorksheetEntries(entries: List<IftaStateEntry>) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            prefs[KEY_IFTA_WORKSHEET_ENTRIES] = IftaCalculatorEngine.encodeEntries(entries)
+        }
+    }
+
     private companion object {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        val KEY_ACCENT_PALETTE = stringPreferencesKey("theme_accent_palette")
+        val KEY_USE_DYNAMIC_COLOR = androidx.datastore.preferences.core.booleanPreferencesKey("theme_use_dynamic_color")
+        val KEY_FONT_PRESET = stringPreferencesKey("theme_font_preset")
+        val KEY_TEXT_SCALE = stringPreferencesKey("theme_text_scale")
+        val KEY_CORNER_STYLE = stringPreferencesKey("theme_corner_style")
+        val KEY_HIGH_CONTRAST = androidx.datastore.preferences.core.booleanPreferencesKey("theme_high_contrast")
         val KEY_OVERVIEW_ROAD_VIEW = androidx.datastore.preferences.core.booleanPreferencesKey("overview_road_view")
         val KEY_CARRIER_COMPANY = stringPreferencesKey("carrier_company_name")
         val KEY_CARRIER_MC = stringPreferencesKey("carrier_mc_number")
@@ -194,5 +459,19 @@ class ThemePreferenceStore(context: Context) {
         val KEY_COST_FACTORING_PCT = androidx.datastore.preferences.core.doublePreferencesKey("cost_calc_factoring_pct")
         val KEY_COST_TAX_PCT = androidx.datastore.preferences.core.doublePreferencesKey("cost_calc_tax_pct")
         val KEY_COST_TARGET_PROFIT_CPM = androidx.datastore.preferences.core.doublePreferencesKey("cost_calc_target_profit_cpm")
+
+        val KEY_ROAD_PRESET = stringPreferencesKey("road_mode_preset")
+        val KEY_ROAD_ACTIONS = stringPreferencesKey("road_mode_actions")
+        val KEY_ROAD_WIDGETS = stringPreferencesKey("road_mode_widgets")
+        val KEY_ROAD_BIG_BUTTONS = androidx.datastore.preferences.core.booleanPreferencesKey("road_mode_big_buttons")
+        val KEY_TOOLS_PINNED = stringPreferencesKey("tools_hub_pinned")
+        val KEY_ROAD_FOCUS_NOTE = stringPreferencesKey("road_mode_focus_note")
+
+        val KEY_SETTINGS_DRIVER_SPLIT = androidx.datastore.preferences.core.doublePreferencesKey("app_settings_driver_split")
+        val KEY_SETTINGS_DISTANCE_UNIT = stringPreferencesKey("app_settings_distance_unit")
+        val KEY_SETTINGS_ALERT_LEAD_DAYS = androidx.datastore.preferences.core.intPreferencesKey("app_settings_alert_lead_days")
+        val KEY_SETTINGS_AUTO_OPEN_SCAN = androidx.datastore.preferences.core.booleanPreferencesKey("app_settings_auto_open_scan")
+        val KEY_SETTINGS_CONFIRM_DELETE = androidx.datastore.preferences.core.booleanPreferencesKey("app_settings_confirm_delete")
+        val KEY_IFTA_WORKSHEET_ENTRIES = stringPreferencesKey("ifta_worksheet_entries")
     }
 }

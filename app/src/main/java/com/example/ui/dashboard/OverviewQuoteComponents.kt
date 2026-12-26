@@ -43,14 +43,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.CatFuelColor
+import com.example.ui.theme.CatPaymentColor
+import com.example.ui.theme.CatPermitsColor
 import com.example.ui.theme.CrimsonAlertDark
 import com.example.ui.theme.DieselEmerald
 import com.example.ui.theme.DieselEmeraldDark
 import com.example.ui.theme.HighwayAmber
-import com.example.ui.theme.CatPaymentColor
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.CostPerMileProfile
 import java.util.Locale
 
@@ -112,7 +115,7 @@ private fun QuickActionTile(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         modifier = modifier
@@ -120,9 +123,9 @@ private fun QuickActionTile(
             .border(
                 1.dp,
                 MaterialTheme.colorScheme.outlineVariant,
-                RoundedCornerShape(16.dp),
+                RoundedCornerShape(12.dp),
             )
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag(testTag),
     ) {
@@ -171,7 +174,7 @@ internal fun BreakEvenCpmDashboardCard(
     val targetRate = profile.breakEvenCpm + 0.75
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
         modifier = Modifier
@@ -179,9 +182,9 @@ internal fun BreakEvenCpmDashboardCard(
             .border(
                 1.dp,
                 MaterialTheme.colorScheme.outlineVariant,
-                RoundedCornerShape(20.dp),
+                RoundedCornerShape(12.dp),
             )
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onOpenLoadQuote)
             .testTag("overview_cpm_summary_card"),
     ) {
@@ -227,7 +230,7 @@ internal fun BreakEvenCpmDashboardCard(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Surface(
-                                shape = RoundedCornerShape(999.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 color = if (profile.isLiveSynced) {
                                     DieselEmerald.copy(alpha = 0.14f)
                                 } else {
@@ -260,13 +263,15 @@ internal fun BreakEvenCpmDashboardCard(
 
                 Button(
                     onClick = onOpenLoadQuote,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
-                    modifier = Modifier.testTag("overview_open_load_quote_button"),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("overview_open_load_quote_button"),
                 ) {
                     Text(
                         text = "Quote",
@@ -311,7 +316,7 @@ internal fun BreakEvenCpmDashboardCard(
                         String.format(Locale.US, "$%.2f/mi", profile.fuelCostPerMile)
                     },
                     valueColor = when {
-                        spread == null -> HighwayAmber
+                        spread == null -> WarningAmber
                         spread >= 0.0 -> DieselEmeraldDark
                         else -> CrimsonAlertDark
                     },
@@ -319,34 +324,15 @@ internal fun BreakEvenCpmDashboardCard(
                 )
             }
 
-            // Component breakdown pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "Fixed $%.2f  ·  Fuel $%.2f  ·  PM $%.2f",
-                        profile.fixedCostPerMile,
-                        profile.fuelCostPerMile,
-                        profile.maintenanceVariableCpm,
-                    ),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            // Fuel / Fixed / PM / Other horizontal stacked breakdown bar
+            CpmSplitStackedBar(
+                profile = profile,
+                compact = false,
+            )
 
             OutlinedButton(
                 onClick = onOpenCostCalculator,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -355,7 +341,7 @@ internal fun BreakEvenCpmDashboardCard(
                 Icon(
                     imageVector = Icons.Rounded.Calculate,
                     contentDescription = null,
-                    tint = HighwayAmber,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -364,6 +350,119 @@ internal fun BreakEvenCpmDashboardCard(
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CpmSplitStackedBar(
+    profile: CostPerMileProfile,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val fuel = profile.fuelCostPerMile.coerceAtLeast(0.0)
+    val fixed = profile.fixedCostPerMile.coerceAtLeast(0.0)
+    val pm = profile.maintenanceVariableCpm.coerceAtLeast(0.0)
+    val other = (profile.breakEvenCpm - fuel - fixed - pm).coerceAtLeast(0.0)
+    val total = (fuel + fixed + pm + other).takeIf { it > 0.0 } ?: return
+
+    val segments = listOf(
+        Triple("Fuel", fuel, CatFuelColor),
+        Triple("Fixed", fixed, CatPaymentColor),
+        Triple("PM", pm, DieselEmerald),
+        Triple("Other", other, CatPermitsColor),
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(if (compact) "overview_cpm_stacked_bar_compact" else "overview_cpm_stacked_bar"),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (compact) 6.dp else 8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+        ) {
+            segments.forEach { (_, value, color) ->
+                if (value > 0.0001) {
+                    val weight = (value / total).toFloat().coerceAtLeast(0.03f)
+                    Box(
+                        modifier = Modifier
+                            .weight(weight)
+                            .height(if (compact) 6.dp else 8.dp)
+                            .background(color),
+                    )
+                }
+            }
+        }
+
+        if (compact) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                segments.forEach { (label, value, color) ->
+                    if (value > 0.0001 || label != "Other") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(color),
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                segments.forEach { (label, value, color) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(color),
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%s $%.2f", label, value),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontFeatureSettings = "tnum",
+                                fontSize = 10.5.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

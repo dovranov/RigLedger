@@ -72,6 +72,7 @@ import com.example.data.FLEET_GENERAL_TRUCK_NAME
 import com.example.data.Truck
 import com.example.data.addMonthsToMillis
 import com.example.data.formatDateShort
+import com.example.ui.components.TactilePrimaryButton
 import com.example.ui.components.decodeReceiptUriToBitmap
 import com.example.ui.components.encodeReceiptBitmapToBase64
 import com.example.ui.components.rememberCameraReceiptCapture
@@ -573,12 +574,16 @@ fun ComplianceDocFormSheet(
                 )
             }
 
-            Button(
+            TactilePrimaryButton(
+                text = if (isEdit) "Save Changes" else "Save to Cab-Card Vault",
+                isLoading = isSaving,
+                cornerRadius = 14.dp,
+                minHeight = 52.dp,
                 onClick = {
                     val cleanTitle = title.trim()
                     if (cleanTitle.isEmpty()) {
                         validationError = "Please enter a document title."
-                        return@Button
+                        return@TactilePrimaryButton
                     }
                     val chosenTruck = trucks.firstOrNull { it.id == selectedTruckId }
                     val resolvedTruckId = chosenTruck?.id ?: FLEET_GENERAL_TRUCK_ID
@@ -604,26 +609,10 @@ fun ComplianceDocFormSheet(
                         syncToMaintenance && expirationDateMillis != null,
                     )
                 },
-                enabled = !isSaving,
-                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 50.dp)
                     .testTag("doc_save_button"),
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    text = if (isEdit) "Save Changes" else "Save to Cab-Card Vault",
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            )
 
             Spacer(Modifier.height(18.dp))
         }

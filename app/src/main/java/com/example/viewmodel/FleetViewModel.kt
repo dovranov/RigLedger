@@ -9,8 +9,11 @@ import com.example.data.CarrierInvoiceProfile
 import com.example.data.ComplianceDoc
 import com.example.data.ComplianceDocPreset
 import com.example.data.ComplianceVaultSummary
+import com.example.data.DriverProfile
 import com.example.data.DriverSettlement
 import com.example.data.DriverSettlementStatus
+import com.example.data.DvirInspection
+import com.example.data.DvirSummary
 import com.example.data.Earning
 import com.example.data.EarningCategory
 import com.example.data.Expense
@@ -20,7 +23,7 @@ import com.example.data.FLEET_GENERAL_TRUCK_ID
 import com.example.data.FLEET_GENERAL_TRUCK_NAME
 import com.example.data.FinancialGoal
 import com.example.data.FinancialGoalPreset
-import com.example.data.FleetRepository
+import com.example.data.FleetDataSource
 import com.example.data.IrsQuarterDeadline
 import com.example.data.LEDGER_PAGE_SIZE
 import com.example.data.LedgerPeriodMode
@@ -38,6 +41,7 @@ import com.example.data.buildComplianceDocFromPreset
 import com.example.data.buildMaintenanceItemFromPreset
 import com.example.data.computeBrokerLaneSummary
 import com.example.data.computeComplianceVaultSummary
+import com.example.data.computeDvirSummary
 import com.example.data.computeQueryWindowStartMillis
 import com.example.data.currentMonthKey
 import com.example.data.currentWeekWindowInfo
@@ -198,6 +202,16 @@ data class TruckSpendSummary(
     val expenseCount: Int,
     val totalEarningsCents: Long = 0L,
     val netProfitCents: Long = 0L,
+    val periodEarningsCents: Long = 0L,
+    val periodDriverTakeHomeCents: Long = 0L,
+    val periodNetProfitCents: Long = 0L,
+    val periodProfitMarginPercent: Double? = null,
+    val periodMiles: Long = 0L,
+    val periodMilesSourceLabel: String = "",
+    val periodCostPerMile: Double? = null,
+    val periodRevenuePerMile: Double? = null,
+    val periodExpenseCount: Int = 0,
+    val periodLoadCount: Int = 0,
 )
 
 data class MaintenanceStatusItem(
@@ -261,6 +275,12 @@ data class FleetUiData(
     val filteredDriverTakeHomeCents: Long,
     val filteredCarrierShareCents: Long,
     val filteredAvgDriverPercent: Double?,
+    val filteredLoadedMiles: Long = 0L,
+    val filteredRatedLoadCount: Int = 0,
+    val filteredRatedGrossCents: Long = 0L,
+    val filteredRatedDriverCents: Long = 0L,
+    val filteredAverageRatePerMile: Double? = null,
+    val filteredAverageDriverRatePerMile: Double? = null,
     val periodEarningCategoryCounts: Map<EarningCategory, Int>,
     val recurringBills: List<RecurringBill>,
     val periodMode: LedgerPeriodMode = LedgerPeriodMode.MONTH,
@@ -285,6 +305,9 @@ data class FleetUiData(
     val periodNetProfitCents: Long,
     val profitMarginPercent: Double?,
     val periodLoadedMiles: Long,
+    val periodRatedLoadCount: Int = 0,
+    val periodRatedGrossCents: Long = 0L,
+    val periodRatedDriverCents: Long = 0L,
     val averageRatePerMile: Double?,
     val averageDriverRatePerMile: Double?,
     val fixedSpendCents: Long,
@@ -332,6 +355,9 @@ data class FleetUiData(
     val complianceDocs: List<ComplianceDoc> = emptyList(),
     val complianceVaultSummary: ComplianceVaultSummary = ComplianceVaultSummary(),
     val driverSettlements: List<DriverSettlement> = emptyList(),
+    val driverProfile: DriverProfile = DriverProfile(),
+    val dvirInspections: List<DvirInspection> = emptyList(),
+    val dvirSummary: DvirSummary = DvirSummary(),
     val hasMoreExpenses: Boolean = false,
     val isLoadingMoreExpenses: Boolean = false,
     val hasMoreEarnings: Boolean = false,
@@ -342,7 +368,7 @@ data class FleetUiData(
 }
 
 class FleetViewModel(
-    private val repository: FleetRepository,
+    private val repository: FleetDataSource,
     private val currentUserId: String,
 ) : ViewModel() {
 
@@ -389,6 +415,9 @@ class FleetViewModel(
 
     @Volatile
     private var financialGoalDocExists: Boolean = false
+
+    @Volatile
+    private var driverProfileDocExists: Boolean = false
 
     @Volatile
     private var activeQueryWindowStartMillis: Long? = null
@@ -492,18 +521,28 @@ class FleetViewModel(
         )
     }
 
-    private val rawDataFlow = combine(
+    private val rawSecondaryFlow = combine(
         rawCoreFlow,
         repository.observeFinancialGoalState(currentUserId),
         repository.observeComplianceDocs(currentUserId),
         repository.observeDriverSettlements(currentUserId),
-    ) { core, (goal, exists), complianceDocs, driverSettlements ->
-        financialGoalDocExists = exists
+        repository.observeDriverProfileState(currentUserId),
+    ) { core, (goal, goalExists), complianceDocs, driverSettlements, (driverProfile, profileExists) ->
+        financialGoalDocExists = goalExists
+        driverProfileDocExists = profileExists
         core.copy(
             financialGoal = goal,
             complianceDocs = complianceDocs,
             driverSettlements = driverSettlements,
+            driverProfile = driverProfile,
         )
+    }
+
+    private val rawDataFlow = combine(
+        rawSecondaryFlow,
+        repository.observeDvirInspections(currentUserId),
+    ) { secondary, dvirInspections ->
+        secondary.copy(dvirInspections = dvirInspections)
     }
 
     val uiState: StateFlow<UiState<FleetUiData>> = combine(
@@ -565,7 +604,8 @@ class FleetViewModel(
                 exp.truckName.lowercase().contains(queryLower) ||
                 exp.categoryEnum.label.lowercase().contains(queryLower) ||
                 (exp.notes?.lowercase()?.contains(queryLower) == true) ||
-                (exp.stateCode?.lowercase()?.contains(queryLower) == true)
+                (exp.stateCode?.lowercase()?.contains(queryLower) == true) ||
+                (exp.fuelCardProgram?.lowercase()?.contains(queryLower) == true)
             matchesCat && matchesSearch
         }
 
@@ -613,6 +653,20 @@ class FleetViewModel(
         val filteredCarrierShare = (filteredEarningsTotal - filteredDriverTakeHome).coerceAtLeast(0L)
         val filteredAvgDriverPct = if (filteredEarningsTotal > 0L) {
             (filteredDriverTakeHome.toDouble() / filteredEarningsTotal.toDouble()) * 100.0
+        } else {
+            null
+        }
+        val filteredRatedLoads = filteredEarnings.filter { (it.loadedMiles ?: 0L) > 0L }
+        val filteredLoadedMiles = filteredRatedLoads.sumOf { it.loadedMiles ?: 0L }
+        val filteredRatedGrossCents = filteredRatedLoads.sumOf { it.amountCents }
+        val filteredRatedDriverCents = filteredRatedLoads.sumOf { it.driverTakeHomeCents }
+        val filteredAvgRatePerMile = if (filteredLoadedMiles > 0L) {
+            (filteredRatedGrossCents / 100.0) / filteredLoadedMiles.toDouble()
+        } else {
+            null
+        }
+        val filteredAvgDriverRatePerMile = if (filteredLoadedMiles > 0L) {
+            (filteredRatedDriverCents / 100.0) / filteredLoadedMiles.toDouble()
         } else {
             null
         }
@@ -776,6 +830,7 @@ class FleetViewModel(
             val tEarnings = earnings.filter { it.truckId == truck.id }
             val tMonthExpenses = tExpenses.filter { monthKeyFromMillis(it.expenseDateMillis) == anchorMonth }
             val tPeriodExpenses = tExpenses.filter { matchesLedgerPeriod(it.expenseDateMillis, periodMode, anchorMonth) }
+            val tPeriodEarnings = tEarnings.filter { matchesLedgerPeriod(it.earningDateMillis, periodMode, anchorMonth) }
             val tFuel = tExpenses.filter { it.categoryEnum == ExpenseCategory.FUEL }
             val tPeriodFuel = tPeriodExpenses.filter { it.categoryEnum == ExpenseCategory.FUEL }
             val tRepairs = tExpenses.filter {
@@ -784,12 +839,58 @@ class FleetViewModel(
                     it.categoryEnum == ExpenseCategory.TIRES
             }
             val totalSpend = tExpenses.sumOf { it.amountCents }
-            val totalEarn = tEarnings.sumOf { it.amountCents }
+            val totalEarn = tEarnings.sumOf { it.driverTakeHomeCents }
+            val periodSpend = tPeriodExpenses.sumOf { it.amountCents }
+            val periodEarnGross = tPeriodEarnings.sumOf { it.amountCents }
+            val periodEarnTakeHome = tPeriodEarnings.sumOf { it.driverTakeHomeCents }
+            val periodNet = periodEarnTakeHome - periodSpend
+            val periodMargin = if (periodEarnTakeHome > 0L) {
+                (periodNet.toDouble() / periodEarnTakeHome.toDouble()) * 100.0
+            } else {
+                null
+            }
+
+            val odoFills = tPeriodFuel
+                .filter { (it.odometerMiles ?: 0L) > 0L }
+                .sortedWith(compareBy<Expense> { it.odometerMiles ?: 0L }.thenBy { it.expenseDateMillis })
+            val odoDelta = if (odoFills.size >= 2) {
+                ((odoFills.last().odometerMiles ?: 0L) - (odoFills.first().odometerMiles ?: 0L)).coerceAtLeast(0L)
+            } else {
+                0L
+            }
+            val truckLoadedMiles = tPeriodEarnings.sumOf { it.loadedMiles ?: 0L }
+            val periodMiles: Long
+            val milesSourceLabel: String
+            when {
+                truckLoadedMiles > 0L -> {
+                    periodMiles = truckLoadedMiles
+                    milesSourceLabel = "loaded miles"
+                }
+                odoDelta > 0L -> {
+                    periodMiles = odoDelta
+                    milesSourceLabel = "odometer span"
+                }
+                else -> {
+                    periodMiles = 0L
+                    milesSourceLabel = ""
+                }
+            }
+            val periodCpm = if (periodMiles > 0L && periodSpend > 0L) {
+                (periodSpend / 100.0) / periodMiles.toDouble()
+            } else {
+                null
+            }
+            val periodRpm = if (periodMiles > 0L && periodEarnTakeHome > 0L) {
+                (periodEarnTakeHome / 100.0) / periodMiles.toDouble()
+            } else {
+                null
+            }
+
             TruckSpendSummary(
                 truck = truck,
                 totalSpendCents = totalSpend,
                 monthSpendCents = tMonthExpenses.sumOf { it.amountCents },
-                periodSpendCents = tPeriodExpenses.sumOf { it.amountCents },
+                periodSpendCents = periodSpend,
                 fuelSpendCents = tFuel.sumOf { it.amountCents },
                 fuelGallons = tFuel.sumOf { it.gallons ?: 0.0 },
                 periodFuelGallons = tPeriodFuel.sumOf { it.gallons ?: 0.0 },
@@ -797,6 +898,16 @@ class FleetViewModel(
                 expenseCount = tExpenses.size,
                 totalEarningsCents = totalEarn,
                 netProfitCents = totalEarn - totalSpend,
+                periodEarningsCents = periodEarnGross,
+                periodDriverTakeHomeCents = periodEarnTakeHome,
+                periodNetProfitCents = periodNet,
+                periodProfitMarginPercent = periodMargin,
+                periodMiles = periodMiles,
+                periodMilesSourceLabel = milesSourceLabel,
+                periodCostPerMile = periodCpm,
+                periodRevenuePerMile = periodRpm,
+                periodExpenseCount = tPeriodExpenses.size,
+                periodLoadCount = tPeriodEarnings.size,
             )
         }
 
@@ -1388,6 +1499,12 @@ class FleetViewModel(
             filteredDriverTakeHomeCents = filteredDriverTakeHome,
             filteredCarrierShareCents = filteredCarrierShare,
             filteredAvgDriverPercent = filteredAvgDriverPct,
+            filteredLoadedMiles = filteredLoadedMiles,
+            filteredRatedLoadCount = filteredRatedLoads.size,
+            filteredRatedGrossCents = filteredRatedGrossCents,
+            filteredRatedDriverCents = filteredRatedDriverCents,
+            filteredAverageRatePerMile = filteredAvgRatePerMile,
+            filteredAverageDriverRatePerMile = filteredAvgDriverRatePerMile,
             periodEarningCategoryCounts = periodEarningCategoryCounts,
             recurringBills = bills,
             periodMode = periodMode,
@@ -1412,6 +1529,9 @@ class FleetViewModel(
             periodNetProfitCents = periodNetProfit,
             profitMarginPercent = profitMargin,
             periodLoadedMiles = periodLoadedMiles,
+            periodRatedLoadCount = ratedLoads.size,
+            periodRatedGrossCents = ratedGrossCents,
+            periodRatedDriverCents = ratedDriverCents,
             averageRatePerMile = avgRatePerMile,
             averageDriverRatePerMile = avgDriverRatePerMile,
             fixedSpendCents = fixedSpend,
@@ -1462,6 +1582,15 @@ class FleetViewModel(
                 selectedTruckId = expFilter.truckId,
             ),
             driverSettlements = raw.driverSettlements,
+            driverProfile = raw.driverProfile,
+            dvirInspections = raw.dvirInspections,
+            dvirSummary = computeDvirSummary(
+                inspections = if (expFilter.truckId == null) {
+                    raw.dvirInspections
+                } else {
+                    raw.dvirInspections.filter { it.truckId == expFilter.truckId }
+                },
+            ),
             hasMoreExpenses = raw.hasMoreExpenses,
             isLoadingMoreExpenses = raw.isLoadingMoreExpenses,
             hasMoreEarnings = raw.hasMoreEarnings,
@@ -1961,6 +2090,11 @@ class FleetViewModel(
         } else {
             emptyList()
         }
+        val linkedDvirIds = if (isEdit && previousName != null && previousName.trim() != truck.name.trim()) {
+            currentData?.dvirInspections?.filter { it.truckId == truck.id }?.map { it.id }.orEmpty()
+        } else {
+            emptyList()
+        }
 
         viewModelScope.launch {
             _isSaving.value = true
@@ -1973,6 +2107,7 @@ class FleetViewModel(
                     linkedMaintenanceIds = linkedMaintenanceIds,
                     linkedComplianceDocIds = linkedComplianceDocIds,
                     linkedSettlementIds = linkedSettlementIds,
+                    linkedDvirIds = linkedDvirIds,
                 )
             } else {
                 repository.addTruck(currentUserId, truck).map { Unit }
@@ -2017,6 +2152,10 @@ class FleetViewModel(
             ?.filter { it.truckId == truckId }
             ?.map { it.id }
             .orEmpty()
+        val linkedDvirIds = currentData?.dvirInspections
+            ?.filter { it.truckId == truckId }
+            ?.map { it.id }
+            .orEmpty()
 
         viewModelScope.launch {
             _isSaving.value = true
@@ -2027,6 +2166,7 @@ class FleetViewModel(
                 linkedMaintenanceIds = linkedMaintenanceIds,
                 linkedComplianceDocIds = linkedComplianceDocIds,
                 linkedSettlementIds = linkedSettlementIds,
+                linkedDvirIds = linkedDvirIds,
             )
             _isSaving.value = false
             result.fold(
@@ -2697,6 +2837,167 @@ class FleetViewModel(
         }
     }
 
+    fun saveDriverProfile(profile: DriverProfile, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.saveDriverProfile(
+                userId = currentUserId,
+                profile = profile,
+                documentExists = driverProfileDocExists,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    driverProfileDocExists = true
+                    _snackbarMessage.value = "Driver profile saved"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to save driver profile"
+                },
+            )
+        }
+    }
+
+    // --- DVIR INSPECTIONS (PRE-TRIP / POST-TRIP) ---
+
+    fun saveDvirInspection(
+        inspection: DvirInspection,
+        isEdit: Boolean = false,
+        onSuccess: (String) -> Unit = {},
+    ) {
+        val currentData = (uiState.value as? UiState.Success)?.data
+        val currentTruckOdo = currentData?.trucks
+            ?.firstOrNull { it.id == inspection.truckId }
+            ?.odometerMiles
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = if (isEdit && inspection.id.isNotBlank()) {
+                repository.updateDvirInspection(currentUserId, inspection).map { inspection.id }
+            } else {
+                repository.addDvirInspection(
+                    userId = currentUserId,
+                    inspection = inspection,
+                    currentTruckOdometer = currentTruckOdo,
+                )
+            }
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { savedId ->
+                    _snackbarMessage.value = when {
+                        isEdit -> "DVIR updated"
+                        inspection.outOfServiceDefect -> "DVIR logged — Out-of-Service defect flagged"
+                        inspection.defectItemIds.isNotEmpty() -> "DVIR logged with ${inspection.defectItemIds.size} defect(s)"
+                        else -> "${inspection.typeEnum.label} DVIR certified & saved"
+                    }
+                    onSuccess(savedId)
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to save DVIR inspection"
+                },
+            )
+        }
+    }
+
+    fun markDvirDefectsCorrected(
+        inspectionId: String,
+        correctiveActionNotes: String,
+        mechanicSignOff: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.markDvirDefectsCorrected(
+                userId = currentUserId,
+                inspectionId = inspectionId,
+                correctiveActionNotes = correctiveActionNotes,
+                mechanicSignOff = mechanicSignOff,
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = "DVIR defects signed off & certified safe"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to certify corrective action"
+                },
+            )
+        }
+    }
+
+    fun deleteDvirInspection(inspectionId: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteDvirInspection(currentUserId, inspectionId)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = "DVIR log deleted"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to delete DVIR log"
+                },
+            )
+        }
+    }
+
+    /**
+     * Converts an open DVIR defect inspection into a tracked PM & DOT Repair task synced to the truck.
+     */
+    fun createMaintenanceTaskFromDvir(
+        inspection: DvirInspection,
+        onSuccess: () -> Unit = {},
+    ) {
+        val defectHeadline = inspection.defectLabels.take(2).joinToString(", ").ifBlank { "Vehicle Defect" }
+        val title = "DVIR Repair: $defectHeadline".take(80)
+        val nowMillis = System.currentTimeMillis()
+        val dueMillis = if (inspection.outOfServiceDefect) {
+            nowMillis
+        } else {
+            nowMillis + 2L * 24L * 60L * 60L * 1000L
+        }
+        val notes = buildString {
+            append("From ${inspection.typeEnum.label} DVIR on ${formatDateShort(inspection.inspectionDateMillis)}")
+            if (inspection.odometerMiles > 0L) append(" at ${formatNumber(inspection.odometerMiles)} mi")
+            if (inspection.defectLabels.isNotEmpty()) {
+                append(". Defects: ${inspection.defectLabels.joinToString("; ")}")
+            }
+            inspection.defectNotes?.takeIf { it.isNotBlank() }?.let {
+                append(". Notes: $it")
+            }
+        }.take(400)
+
+        val item = MaintenanceItem(
+            truckId = inspection.truckId,
+            truckName = inspection.truckName,
+            title = title,
+            kind = if (inspection.outOfServiceDefect) MaintenanceKind.DOT_COMPLIANCE.name else MaintenanceKind.PM_SERVICE.name,
+            trackingMode = MaintenanceTrackingMode.DATE.name,
+            expenseCategory = ExpenseCategory.REPAIRS.name,
+            intervalMonths = 1L,
+            lastServiceDateMillis = nowMillis,
+            nextDueDateMillis = dueMillis,
+            notes = notes,
+            active = true,
+        )
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.addMaintenanceItem(currentUserId, item)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _snackbarMessage.value = "Repair task added to PM & DOT Maintenance"
+                    onSuccess()
+                },
+                onFailure = { e ->
+                    _snackbarMessage.value = e.localizedMessage ?: "Failed to create repair task"
+                },
+            )
+        }
+    }
+
     private fun <T> mergeByIdPreservingOrder(primary: List<T>, secondary: List<T>): List<T> {
         if (secondary.isEmpty()) return primary
         val seen = HashSet<String>(primary.size + secondary.size)
@@ -2735,6 +3036,8 @@ class FleetViewModel(
         val financialGoal: FinancialGoal = FinancialGoal(),
         val complianceDocs: List<ComplianceDoc> = emptyList(),
         val driverSettlements: List<DriverSettlement> = emptyList(),
+        val driverProfile: DriverProfile = DriverProfile(),
+        val dvirInspections: List<DvirInspection> = emptyList(),
         val hasMoreExpenses: Boolean = false,
         val isLoadingMoreExpenses: Boolean = false,
         val hasMoreEarnings: Boolean = false,

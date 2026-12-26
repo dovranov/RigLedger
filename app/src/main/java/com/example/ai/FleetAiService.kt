@@ -4,9 +4,15 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.DriverPayStructure
 import com.example.data.DriverSettlement
+import com.example.data.DvirChecklistCatalog
+import com.example.data.DvirInspection
 import com.example.data.EarningCategory
 import com.example.data.ExpenseCategory
+import com.example.data.MaintenanceItem
 import com.example.data.PaymentMethod
+import com.example.data.RoadModeConfig
+import com.example.data.RoadModePreset
+import com.example.data.SettlementStatus
 import com.example.data.Truck
 import com.example.data.computeDriverSettlementMath
 import com.example.data.formatCurrency
@@ -111,6 +117,61 @@ class FleetAiService {
             ),
             optionalProperties = listOf(
                 "amountDollars", "vendor", "gallons", "odometerMiles", "stateCode", "notes",
+            ),
+        )
+    }
+
+    private val earningExtractSchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "title" to Schema.string(
+                    description = "Short, clear load or earning title (e.g., 'Dallas TX → Atlanta GA Load', 'Detention Pay - TQL #4491')."
+                ),
+                "amountDollars" to Schema.double(
+                    description = "Gross linehaul or total earning amount in US dollars as a positive number (e.g., 2450.00).",
+                    nullable = true,
+                ),
+                "category" to Schema.enumeration(
+                    values = EarningCategory.entries.map { it.name },
+                    description = "Best matching trucking earning category (FREIGHT_LOAD, FUEL_SURCHARGE, DETENTION, LAYOVER, LUMPER_REIMBURSEMENT, BONUS_INCENTIVE, OTHER).",
+                ),
+                "brokerOrClient" to Schema.string(
+                    description = "Freight broker, shipper, carrier, or factoring company name if shown (e.g., 'TQL', 'C.H. Robinson').",
+                    nullable = true,
+                ),
+                "loadNumber" to Schema.string(
+                    description = "Load #, PRO #, Confirmation #, or Reference # if present.",
+                    nullable = true,
+                ),
+                "originState" to Schema.string(
+                    description = "Two-letter US state or Canadian province abbreviation for pickup/origin (e.g., 'TX').",
+                    nullable = true,
+                ),
+                "destinationState" to Schema.string(
+                    description = "Two-letter US state or Canadian province abbreviation for delivery/destination (e.g., 'GA').",
+                    nullable = true,
+                ),
+                "loadedMiles" to Schema.integer(
+                    description = "Total loaded miles if shown or clearly stated.",
+                    nullable = true,
+                ),
+                "driverSharePercent" to Schema.double(
+                    description = "Driver or owner-operator take-home percentage (0-100) if stated (e.g., 80, 88, 100).",
+                    nullable = true,
+                ),
+                "status" to Schema.enumeration(
+                    values = SettlementStatus.entries.map { it.name },
+                    description = "Settlement status: PENDING for rate confirmations/unpaid loads, PAID for paid settlements/remittances, FACTORED for factored loads.",
+                    nullable = true,
+                ),
+                "notes" to Schema.string(
+                    description = "Brief extra details such as pickup/delivery cities, fuel surcharge breakdown, detention terms, or commodity.",
+                    nullable = true,
+                ),
+            ),
+            optionalProperties = listOf(
+                "amountDollars", "brokerOrClient", "loadNumber", "originState",
+                "destinationState", "loadedMiles", "driverSharePercent", "status", "notes",
             ),
         )
     }
@@ -231,6 +292,19 @@ class FleetAiService {
         }
     }
 
+    private val earningExtractorSystemInstruction: Content by lazy {
+        content {
+            text(
+                "You are a precision commercial trucking load & settlement parser for Truck Ledger. " +
+                    "Extract freight load earnings, broker rate confirmations, carrier settlement sheets, BOLs, " +
+                    "detention/layover pay, and quick dispatch text notes into the structured JSON schema. " +
+                    "Never invent dollar amounts, miles, or percentages not present in the input; leave optional fields null if absent. " +
+                    "For settlement status: use PENDING for rate confirmations or open invoices, PAID for completed settlement payouts/direct deposits, " +
+                    "and FACTORED when a factoring company advance or purchase notice is indicated."
+            )
+        }
+    }
+
     private val documentAnalyzerSystemInstruction: Content by lazy {
         content {
             text(
@@ -269,6 +343,64 @@ class FleetAiService {
         )
     }
 
+    private val roadAuditSchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "readinessBadge" to Schema.string(
+                    description = "Short 2-3 word status badge (e.g., 'Road Ready', 'Cash Flow Alert', 'DOT Check Due', 'Strong Week')."
+                ),
+                "readinessScore" to Schema.integer(
+                    description = "Overall road readiness & operational efficiency score from 1 to 100."
+                ),
+                "headlineSummary" to Schema.string(
+                    description = "Concise 2-sentence numbers-first assessment of profit pace, break-even CPM, cash flow, and cab readiness."
+                ),
+                "workflowTips" to Schema.array(
+                    items = Schema.string(description = "Actionable cab workflow, fuel, rate, or logging optimization tip."),
+                    description = "2 to 4 specific tips tailored to the driver's live numbers and active Road Mode setup."
+                ),
+                "priorityAlerts" to Schema.array(
+                    items = Schema.string(description = "Urgent alert covering unpaid broker loads, expiring cab-card docs, due bills, or missing receipts."),
+                    description = "1 to 3 concise priority audit checks for the week ahead."
+                ),
+                "recommendedPresetName" to Schema.enumeration(
+                    values = RoadModePreset.entries.map { it.name },
+                    description = "Best Road Mode preset for this driver's current workload (SOLO_OTR, REGIONAL_LOCAL, SMALL_FLEET, DOT_ROADSIDE)."
+                ),
+                "nextBestAction" to Schema.string(
+                    description = "Single highest-value 60-second action the driver should take right now from the Tools Hub."
+                ),
+            ),
+        )
+    }
+
+    private val dvirTipsSchema: Schema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "readinessBadge" to Schema.string(
+                    description = "Short 2-3 word DOT status badge (e.g., 'DOT Road Ready', 'OOS Hold Alert', 'Shop Check Advised', 'Fix Before Dispatch')."
+                ),
+                "safetyScore" to Schema.integer(
+                    description = "DOT roadside readiness & mechanical safety score from 1 to 100."
+                ),
+                "headlineSummary" to Schema.string(
+                    description = "Concise 2-sentence assessment of this DVIR under FMCSA 49 CFR 396.11 and CVSA Out-of-Service criteria."
+                ),
+                "oosRiskAlerts" to Schema.array(
+                    items = Schema.string(description = "Specific CVSA Out-of-Service risk or critical FMCSA violation alert to watch for."),
+                    description = "1 to 3 concrete OOS risk alerts (or 'No Out-of-Service defects flagged' with top roadside focus)."
+                ),
+                "roadsideTips" to Schema.array(
+                    items = Schema.string(description = "Practical 30-second walk-around or DOT inspection tip tailored to this truck, mileage, and trailer type."),
+                    description = "2 to 4 road-ready inspection tips from a veteran trucker / DOT inspector perspective."
+                ),
+                "recommendedShopAction" to Schema.string(
+                    description = "Single clearest next step for repairs, PM scheduling, or roadside documentation."
+                ),
+            ),
+        )
+    }
+
     private val smartSearchSystemInstruction: Content by lazy {
         content {
             text(
@@ -286,6 +418,29 @@ class FleetAiService {
                     "Evaluate weekly driver settlements with exact numbers: check whether the driver's effective $/mile, percentage split, or flat pay is competitive and sustainable against truck fixed costs and carrier margin. " +
                     "Flag high deduction ratios, missing deduction notes, fuel advances, escrow transparency, and 1099 vs W-2 documentation best practices. " +
                     "Be concise, practical, road-ready, and never fabricate figures not provided."
+            )
+        }
+    }
+
+    private val roadAuditSystemInstruction: Content by lazy {
+        content {
+            text(
+                "You are an expert owner-operator dispatch coach and road-readiness auditor for Truck Ledger. " +
+                    "Review the driver's live fleet snapshot, active Road Mode preset, pinned quick actions, break-even CPM, " +
+                    "unpaid broker invoices, upcoming bills, and DOT cab-card compliance status. " +
+                    "Deliver concise, practical, cab-ready audit tips that save time each week and protect net profit. " +
+                    "Never invent numbers not present in the provided snapshot."
+            )
+        }
+    }
+
+    private val dvirTipsSystemInstruction: Content by lazy {
+        content {
+            text(
+                "You are a veteran commercial truck mechanic, owner-operator mentor, and FMCSA/CVSA Level I DOT inspection specialist for Truck Ledger. " +
+                    "Evaluate the driver's Pre-Trip, Post-Trip, or En-Route DVIR (49 CFR 396.11) using their actual truck mileage, trailer configuration, checked items, noted defects, and open PM items. " +
+                    "Clearly distinguish CVSA Out-of-Service (OOS) defects that must be repaired before moving the truck from minor items that should be scheduled for shop service. " +
+                    "Keep every tip short, practical, and cab-ready. Never fabricate defects or mileage numbers."
             )
         }
     }
@@ -336,6 +491,14 @@ class FleetAiService {
         createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, expenseExtractSchema, extractorSystemInstruction)
     }
 
+    private val primaryEarningExtractorModel by lazy {
+        createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, earningExtractSchema, earningExtractorSystemInstruction)
+    }
+
+    private val fallbackEarningExtractorModel by lazy {
+        createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, earningExtractSchema, earningExtractorSystemInstruction)
+    }
+
     private val primaryDocumentModel by lazy {
         createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, documentAnalyzeSchema, documentAnalyzerSystemInstruction)
     }
@@ -358,6 +521,22 @@ class FleetAiService {
 
     private val fallbackSettlementAuditModel by lazy {
         createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, settlementAuditSchema, settlementAuditSystemInstruction)
+    }
+
+    private val primaryRoadAuditModel by lazy {
+        createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, roadAuditSchema, roadAuditSystemInstruction)
+    }
+
+    private val fallbackRoadAuditModel by lazy {
+        createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, roadAuditSchema, roadAuditSystemInstruction)
+    }
+
+    private val primaryDvirTipsModel by lazy {
+        createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, dvirTipsSchema, dvirTipsSystemInstruction)
+    }
+
+    private val fallbackDvirTipsModel by lazy {
+        createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, dvirTipsSchema, dvirTipsSystemInstruction)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -410,6 +589,49 @@ class FleetAiService {
         }
         val jsonString = streamStructuredJson(primaryExtractorModel, fallbackExtractorModel, prompt)
         return parseDraftJson(jsonString)
+    }
+
+    suspend fun parseEarningFromImage(bitmap: Bitmap): ParsedEarningDraft {
+        val scaledBitmap = scaleBitmapForAi(bitmap)
+        val prompt = content {
+            image(scaledBitmap)
+            text(
+                "Extract the freight load, broker rate confirmation, BOL, or settlement earning details " +
+                    "from this photo into the required JSON schema."
+            )
+        }
+        val jsonString = streamStructuredJson(primaryEarningExtractorModel, fallbackEarningExtractorModel, prompt)
+        return parseEarningDraftJson(jsonString)
+    }
+
+    suspend fun parseEarningFromDocument(document: AttachedDocument): ParsedEarningDraft {
+        require(document.bytes.isNotEmpty()) { "Selected file is empty." }
+        require(document.sizeBytes <= MAX_UPLOAD_DOCUMENT_BYTES) {
+            "File exceeds 15 MB limit. Please select a smaller document."
+        }
+        val prompt = content {
+            inlineData(document.bytes, document.mimeType)
+            text(
+                "Extract the freight load, broker rate confirmation, or carrier settlement earning details " +
+                    "from this file ('${document.fileName}', MIME '${document.mimeType}') into the required JSON schema."
+            )
+        }
+        val jsonString = streamStructuredJson(primaryEarningExtractorModel, fallbackEarningExtractorModel, prompt)
+        return parseEarningDraftJson(
+            jsonString = jsonString,
+            fallbackTitle = document.fileName.substringBeforeLast('.').ifBlank { "Freight Load" },
+            sourceFileName = document.fileName,
+        )
+    }
+
+    suspend fun parseEarningFromText(rawNote: String): ParsedEarningDraft {
+        val cleanNote = rawNote.trim()
+        require(cleanNote.isNotEmpty()) { "Enter a quick load or settlement note to parse." }
+        val prompt = content {
+            text("Extract the freight load or trucking earning details from this driver note:\n$cleanNote")
+        }
+        val jsonString = streamStructuredJson(primaryEarningExtractorModel, fallbackEarningExtractorModel, prompt)
+        return parseEarningDraftJson(jsonString)
     }
 
     /**
@@ -536,6 +758,106 @@ class FleetAiService {
         val prompt = content { text(promptText) }
         val jsonString = streamStructuredJson(primarySettlementAuditModel, fallbackSettlementAuditModel, prompt)
         return parseSettlementAuditJson(jsonString)
+    }
+
+    /**
+     * Runs a Gemini AI Road Mode & weekly operations audit grounded in the driver's live fleet snapshot
+     * and standalone Road Mode setup.
+     */
+    suspend fun auditRoadOperations(
+        config: RoadModeConfig,
+        fleetData: FleetUiData,
+    ): RoadModeAiAuditResult {
+        val fleetSummary = buildFleetContextSummary(fleetData)
+        val cpm = fleetData.costPerMileProfile
+        val brokerSummary = fleetData.brokerLaneSummary
+        val vaultSummary = fleetData.complianceVaultSummary
+
+        val promptText = buildString {
+            appendLine("Run a quick Road Mode & Weekly Operations Audit for this Truck Ledger user:")
+            appendLine("Active Road Mode Preset: ${config.preset.label} (${config.preset.name})")
+            appendLine("Pinned Quick-Launch Dock: ${config.effectiveQuickActions.joinToString(", ") { it.label }}")
+            appendLine("Visible Road Widgets: ${config.effectiveWidgets.joinToString(", ") { it.label }}")
+            appendLine("Big-Button Cab Mode: ${if (config.bigButtonCabMode) "ON" else "OFF"}")
+            if (config.cabFocusNote.isNotBlank()) {
+                appendLine("Driver Cab Focus Note: ${config.cabFocusNote}")
+            }
+            val takeHomeRpmStr = cpm.liveAvgTakeHomeRpm?.let {
+                String.format(Locale.US, "$%.2f/mi", it)
+            } ?: "N/A"
+            appendLine(
+                "Break-Even CPM: ${String.format(Locale.US, "$%.2f/mi", cpm.breakEvenCpm)} | " +
+                    "Live Take-Home Rate: $takeHomeRpmStr"
+            )
+            appendLine(
+                "Broker Receivables: ${formatCurrency(brokerSummary.totalPendingReceivablesCents)} pending across ${brokerSummary.pendingInvoiceCount} loads " +
+                    "(${brokerSummary.overdueInvoiceCount} overdue: ${formatCurrency(brokerSummary.overdueReceivablesCents)})"
+            )
+            appendLine(
+                "DOT Cab-Card Vault: ${vaultSummary.totalCount} docs (${vaultSummary.expiredCount} expired, ${vaultSummary.expiringSoonCount} expiring soon, ${vaultSummary.missingPhotoCount} missing photo)"
+            )
+            appendLine(
+                "PM & DOT Maintenance: ${fleetData.overdueMaintenanceCount} overdue, ${fleetData.dueSoonMaintenanceCount} due soon"
+            )
+            appendLine(
+                "Unpaid Recurring Bills This Month: ${fleetData.unpaidBillsThisMonth.size} (${formatCurrency(fleetData.unpaidBillsTotalCents)})"
+            )
+            appendLine()
+            appendLine("Live Fleet Ledger Snapshot:")
+            appendLine(fleetSummary)
+        }
+
+        val prompt = content { text(promptText) }
+        val jsonString = streamStructuredJson(primaryRoadAuditModel, fallbackRoadAuditModel, prompt)
+        return parseRoadAuditJson(jsonString, config.preset)
+    }
+
+    /**
+     * Runs a structured Gemini FMCSA/CVSA DOT inspection audit on the current DVIR draft or saved log.
+     */
+    suspend fun analyzeDvirInspection(
+        inspection: DvirInspection,
+        truck: Truck?,
+        openMaintenanceForTruck: List<MaintenanceItem>,
+    ): DvirAiTipsResult {
+        val presetItems = DvirChecklistCatalog.itemsForPreset(inspection.presetEnum)
+        val uncheckedLabels = presetItems
+            .filter { it.id !in inspection.checkedItemIds && it.id !in inspection.defectItemIds }
+            .map { it.label }
+        val promptText = buildString {
+            appendLine("Review this commercial truck DVIR inspection and provide FMCSA 49 CFR 396.11 & CVSA Out-of-Service safety coaching:")
+            appendLine("- Inspection Type: ${inspection.typeEnum.label}")
+            appendLine("- Equipment Preset: ${inspection.presetEnum.label} (${inspection.presetEnum.subtitle})")
+            appendLine("- Truck: ${inspection.truckName} (${truck?.specLine ?: "Class 8 Commercial Truck"})")
+            appendLine("- Odometer: ${formatNumber(inspection.odometerMiles)} miles")
+            inspection.trailerNumber?.takeIf { it.isNotBlank() }?.let { appendLine("- Trailer #: $it") }
+            inspection.locationLabel?.takeIf { it.isNotBlank() }?.let { appendLine("- Location: $it") }
+            appendLine("- Status: ${inspection.statusEnum.label}")
+            appendLine("- Items Passed (${inspection.checkedItemIds.size}/${presetItems.size}): ${inspection.checkedItemIds.size}")
+            if (inspection.defectLabels.isNotEmpty()) {
+                appendLine("- DEFECTS FLAGGED (${inspection.defectLabels.size}): ${inspection.defectLabels.joinToString("; ")}")
+                appendLine("- OOS Risk Triggered: ${if (inspection.outOfServiceDefect) "YES — critical OOS item flagged" else "No OOS item flagged"}")
+            } else {
+                appendLine("- DEFECTS FLAGGED: None")
+            }
+            if (uncheckedLabels.isNotEmpty()) {
+                appendLine("- Not Yet Checked (${uncheckedLabels.size}): ${uncheckedLabels.take(8).joinToString(", ")}")
+            }
+            inspection.defectNotes?.takeIf { it.isNotBlank() }?.let { appendLine("- Driver Defect Notes: $it") }
+            inspection.correctiveActionNotes?.takeIf { it.isNotBlank() }?.let {
+                appendLine("- Corrective Action: $it (Mechanic: ${inspection.mechanicSignOff.orEmpty()})")
+            }
+            if (openMaintenanceForTruck.isNotEmpty()) {
+                appendLine("- Existing Open PM / Repair Alerts on This Truck:")
+                openMaintenanceForTruck.take(5).forEach { pm ->
+                    appendLine("  * ${pm.title} (${pm.kindEnum.label} · ${pm.expenseCategoryEnum.label})")
+                }
+            }
+        }
+
+        val prompt = content { text(promptText) }
+        val jsonString = streamStructuredJson(primaryDvirTipsModel, fallbackDvirTipsModel, prompt)
+        return parseDvirTipsJson(jsonString, inspection)
     }
 
     /**
@@ -679,6 +1001,48 @@ class FleetAiService {
             notes = notes,
             taxDeductible = taxDeductible,
             recurring = recurring,
+        )
+    }
+
+    private fun parseEarningDraftJson(
+        jsonString: String,
+        fallbackTitle: String = "Freight Load",
+        sourceFileName: String? = null,
+    ): ParsedEarningDraft {
+        val json = JSONObject(jsonString)
+        val originState = json.optNullableString("originState")?.uppercase(Locale.US)?.take(4)
+        val destinationState = json.optNullableString("destinationState")?.uppercase(Locale.US)?.take(4)
+        val defaultTitle = when {
+            originState != null && destinationState != null -> "$originState → $destinationState Load"
+            else -> fallbackTitle
+        }
+        val title = json.optString("title", "").trim().ifEmpty { defaultTitle }.take(100)
+        val amountCents = json.optPositiveDouble("amountDollars")
+            ?.let { (it * 100.0).roundToLong() }
+            ?.takeIf { it in 1L..1_000_000_000L }
+        val category = EarningCategory.fromRaw(json.optString("category", EarningCategory.FREIGHT_LOAD.name))
+        val brokerOrClient = json.optNullableString("brokerOrClient")?.take(80)
+        val loadNumber = json.optNullableString("loadNumber")?.take(40)
+        val loadedMiles = json.optPositiveLong("loadedMiles")?.takeIf { it <= 50_000L }
+        val driverSharePercent = json.optPositiveDouble("driverSharePercent")?.coerceIn(0.0, 100.0)
+        val status = json.optNullableString("status")?.let { raw ->
+            SettlementStatus.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+        }
+        val extractedNotes = json.optNullableString("notes")?.take(400)
+        val notes = extractedNotes ?: sourceFileName?.let { "Scanned from $it" }
+
+        return ParsedEarningDraft(
+            title = title,
+            amountCents = amountCents,
+            category = category,
+            brokerOrClient = brokerOrClient,
+            loadNumber = loadNumber,
+            originState = originState,
+            destinationState = destinationState,
+            loadedMiles = loadedMiles,
+            driverSharePercent = driverSharePercent,
+            status = status,
+            notes = notes,
         )
     }
 
@@ -839,6 +1203,104 @@ class FleetAiService {
             rateCoachingTips = tips,
             auditRedFlags = flags,
             suggestedAction = action,
+        )
+    }
+
+    private fun parseRoadAuditJson(
+        jsonString: String,
+        fallbackPreset: RoadModePreset,
+    ): RoadModeAiAuditResult {
+        val json = JSONObject(jsonString)
+        val badge = json.optString("readinessBadge", "").trim().ifEmpty { "Road Ready" }.take(36)
+        val score = json.optInt("readinessScore", 80).coerceIn(1, 100)
+        val headline = json.optString("headlineSummary", "").trim().ifEmpty {
+            "Your Road Command dock and live fleet numbers are ready for the week."
+        }
+        val tipsArr = json.optJSONArray("workflowTips")
+        val tips = buildList {
+            if (tipsArr != null) {
+                for (i in 0 until tipsArr.length()) {
+                    val item = tipsArr.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }
+        }.take(4)
+        val alertsArr = json.optJSONArray("priorityAlerts")
+        val alerts = buildList {
+            if (alertsArr != null) {
+                for (i in 0 until alertsArr.length()) {
+                    val item = alertsArr.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }
+        }.take(3)
+        val recPreset = RoadModePreset.fromRaw(json.optString("recommendedPresetName", fallbackPreset.name)).name
+        val nextAction = json.optString("nextBestAction", "").trim().ifEmpty {
+            "Review your pending broker invoices and keep receipts logged after every fuel stop."
+        }
+        return RoadModeAiAuditResult(
+            readinessBadge = badge,
+            readinessScore = score,
+            headlineSummary = headline,
+            workflowTips = tips,
+            priorityAlerts = alerts,
+            recommendedPresetName = recPreset,
+            nextBestAction = nextAction,
+        )
+    }
+
+    private fun parseDvirTipsJson(
+        jsonString: String,
+        inspection: DvirInspection,
+    ): DvirAiTipsResult {
+        val json = JSONObject(jsonString)
+        val defaultBadge = when {
+            inspection.outOfServiceDefect -> "OOS Hold Alert"
+            inspection.hasOpenDefects -> "Repair Needed"
+            else -> "DOT Road Ready"
+        }
+        val badge = json.optString("readinessBadge", "").trim().ifEmpty { defaultBadge }.take(36)
+        val defaultScore = when {
+            inspection.outOfServiceDefect -> 35
+            inspection.hasOpenDefects -> 65
+            else -> 94
+        }
+        val score = json.optInt("safetyScore", defaultScore).coerceIn(1, 100)
+        val headline = json.optString("headlineSummary", "").trim().ifEmpty {
+            "Inspection reviewed against FMCSA 49 CFR 396.11 and CVSA roadside safety criteria."
+        }
+        val oosArr = json.optJSONArray("oosRiskAlerts")
+        val oosAlerts = buildList {
+            if (oosArr != null) {
+                for (i in 0 until oosArr.length()) {
+                    val item = oosArr.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }
+        }.take(3)
+        val tipsArr = json.optJSONArray("roadsideTips")
+        val tips = buildList {
+            if (tipsArr != null) {
+                for (i in 0 until tipsArr.length()) {
+                    val item = tipsArr.optString(i, "").trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }
+        }.take(4)
+        val shopAction = json.optString("recommendedShopAction", "").trim().ifEmpty {
+            if (inspection.hasOpenDefects) {
+                "Log a PM repair task and obtain mechanic sign-off before next dispatch."
+            } else {
+                "Keep your certified DVIR PDF handy in cab for DOT roadside inspection."
+            }
+        }
+        return DvirAiTipsResult(
+            readinessBadge = badge,
+            safetyScore = score,
+            headlineSummary = headline,
+            oosRiskAlerts = oosAlerts,
+            roadsideTips = tips,
+            recommendedShopAction = shopAction,
         )
     }
 

@@ -167,6 +167,10 @@
           "type": "string",
           "description": "Optional two-letter state/province code for IFTA tracking."
         },
+        "fuelCardProgram": {
+          "type": "string",
+          "description": "Optional fuel card or loyalty program name (e.g., Pilot Flying J, Love's, RTS, Mudflap; max 40 chars)."
+        },
         "hasReceipt": {
           "type": "boolean",
           "description": "Lightweight flag indicating whether a receipt photo is stored in expense_receipts/{expenseId}."
@@ -926,6 +930,222 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DriverProfile": {
+      "title": "DriverProfile",
+      "description": "User-scoped singleton ('default') editable commercial driver profile with avatar photo, CDL/DOT credentials, carrier info, and emergency contact.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Driver full name (1-80 chars)."
+        },
+        "handleOrNickname": {
+          "type": "string",
+          "description": "Optional CB handle, nickname, or driver ID (max 40 chars)."
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional contact phone number (max 32 chars)."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional contact email (max 80 chars)."
+        },
+        "companyName": {
+          "type": "string",
+          "description": "Optional carrier or LLC name (max 80 chars)."
+        },
+        "mcNumber": {
+          "type": "string",
+          "description": "Optional MC authority number (max 24 chars)."
+        },
+        "dotNumber": {
+          "type": "string",
+          "description": "Optional USDOT number (max 24 chars)."
+        },
+        "cdlNumber": {
+          "type": "string",
+          "description": "Optional CDL license number (max 32 chars)."
+        },
+        "cdlClass": {
+          "type": "string",
+          "enum": ["CLASS_A", "CLASS_B", "CLASS_C", "NON_CDL"],
+          "description": "Commercial driver license class."
+        },
+        "cdlState": {
+          "type": "string",
+          "description": "Optional 2-letter CDL issuing state (max 10 chars)."
+        },
+        "cdlEndorsements": {
+          "type": "string",
+          "description": "Optional comma-separated CDL endorsements (max 40 chars)."
+        },
+        "cdlExpirationMillis": {
+          "type": "integer",
+          "description": "Optional CDL expiration date epoch millis."
+        },
+        "medicalCardExpirationMillis": {
+          "type": "integer",
+          "description": "Optional DOT medical card expiration epoch millis."
+        },
+        "homeBaseCityState": {
+          "type": "string",
+          "description": "Optional home terminal city & state (max 60 chars)."
+        },
+        "yearsExperience": {
+          "type": "integer",
+          "description": "Optional commercial driving years experience (0-70)."
+        },
+        "emergencyContactName": {
+          "type": "string",
+          "description": "Optional emergency contact name (max 80 chars)."
+        },
+        "emergencyContactPhone": {
+          "type": "string",
+          "description": "Optional emergency contact phone (max 32 chars)."
+        },
+        "bioOrNotes": {
+          "type": "string",
+          "description": "Optional driver bio or dispatch notes (max 400 chars)."
+        },
+        "photoBase64": {
+          "type": "string",
+          "description": "Optional compressed square JPEG avatar photo in Base64 (max 220000 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "cdlClass",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DvirInspection": {
+      "title": "DvirInspection",
+      "description": "FMCSA 49 CFR 396.11 Pre-Trip, Post-Trip, or En-Route Driver Vehicle Inspection Report linked to a fleet truck.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "truckId": {
+          "type": "string",
+          "description": "Associated truck document ID or FLEET_GENERAL."
+        },
+        "truckName": {
+          "type": "string",
+          "description": "Denormalized truck name for display."
+        },
+        "inspectionType": {
+          "type": "string",
+          "enum": ["PRE_TRIP", "POST_TRIP", "EN_ROUTE"],
+          "description": "Type of driver vehicle inspection."
+        },
+        "vehiclePreset": {
+          "type": "string",
+          "enum": ["TRACTOR_TRAILER", "REEFER_COMBO", "FLATBED_COMBO", "BOBTAIL_SOLO", "QUICK_ROADSIDE"],
+          "description": "Equipment checklist preset used for the inspection."
+        },
+        "inspectionDateMillis": {
+          "type": "integer",
+          "description": "Inspection timestamp in UTC epoch milliseconds."
+        },
+        "odometerMiles": {
+          "type": "integer",
+          "description": "Odometer reading at inspection time (0-5000000)."
+        },
+        "trailerNumber": {
+          "type": "string",
+          "description": "Optional attached trailer ID or plate number (max 40 chars)."
+        },
+        "locationLabel": {
+          "type": "string",
+          "description": "Optional city, state, or truck stop location (max 80 chars)."
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Inspecting driver full name (1-80 chars)."
+        },
+        "checkedItemIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Checklist item IDs inspected and passed (max 25)."
+        },
+        "defectItemIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Checklist item IDs flagged with defects (max 25)."
+        },
+        "outOfServiceDefect": {
+          "type": "boolean",
+          "description": "True if any flagged defect carries FMCSA Out-of-Service safety risk."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["SATISFACTORY", "DEFECTS_NOTED", "DEFECTS_CORRECTED"],
+          "description": "Overall DVIR certification status."
+        },
+        "defectNotes": {
+          "type": "string",
+          "description": "Optional description of observed vehicle defects (max 500 chars)."
+        },
+        "correctiveActionNotes": {
+          "type": "string",
+          "description": "Optional repair or corrective action notes (max 500 chars)."
+        },
+        "mechanicSignOff": {
+          "type": "string",
+          "description": "Optional mechanic or shop sign-off name/ticket (max 80 chars)."
+        },
+        "driverCertified": {
+          "type": "boolean",
+          "description": "Driver certification confirmation flag."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "truckId",
+        "truckName",
+        "inspectionType",
+        "vehiclePreset",
+        "inspectionDateMillis",
+        "odometerMiles",
+        "driverName",
+        "checkedItemIds",
+        "defectItemIds",
+        "outOfServiceDefect",
+        "status",
+        "driverCertified",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -988,6 +1208,18 @@
         "$ref": "#/entities/DriverSettlement"
       },
       "description": "User-scoped weekly driver settlements and pay stubs."
+    },
+    "/users/{userId}/driver_profiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/DriverProfile"
+      },
+      "description": "User-scoped singleton ('default') editable driver profile, CDL credentials, and avatar photo."
+    },
+    "/users/{userId}/dvir_inspections/{inspectionId}": {
+      "schema": {
+        "$ref": "#/entities/DvirInspection"
+      },
+      "description": "User-scoped FMCSA Pre-Trip, Post-Trip, and En-Route DVIR inspection logs."
     }
   }
 }

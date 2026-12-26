@@ -124,6 +124,7 @@ data class ParsedEarningDraft(
     val loadedMiles: Long?,
     val driverSharePercent: Double?,
     val notes: String?,
+    val status: com.example.data.SettlementStatus? = null,
 )
 
 enum class AnalyzedDocumentType(val label: String) {
@@ -234,4 +235,25 @@ data class SettlementAiAuditResult(
     val auditRedFlags: List<String>,
     val suggestedAction: String,
 )
+
+data class RoadModeAiAuditResult(
+    val readinessBadge: String,
+    val readinessScore: Int,
+    val headlineSummary: String,
+    val workflowTips: List<String>,
+    val priorityAlerts: List<String>,
+    val recommendedPresetName: String,
+    val nextBestAction: String,
+)
+
+data class DvirAiTipsResult(
+    val readinessBadge: String,
+    val safetyScore: Int,
+    val headlineSummary: String,
+    val oosRiskAlerts: List<String>,
+    val roadsideTips: List<String>,
+    val recommendedShopAction: String,
+)
+
+
 

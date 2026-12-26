@@ -72,6 +72,7 @@ import com.example.data.formatDateShort
 import com.example.data.formatDollarsInput
 import com.example.data.formatNumber
 import com.example.data.parseDollarsToCents
+import com.example.ui.components.TactilePrimaryButton
 import com.example.ui.theme.MonoFontFamily
 import java.util.Calendar
 import java.util.TimeZone
@@ -654,12 +655,16 @@ fun MaintenanceFormSheet(
                 )
             }
 
-            Button(
+            TactilePrimaryButton(
+                text = if (isEdit) "Save Changes" else "Save PM / DOT Schedule",
+                isLoading = isSaving,
+                cornerRadius = 14.dp,
+                minHeight = 52.dp,
                 onClick = {
                     val cleanTitle = title.trim()
                     if (cleanTitle.isEmpty()) {
                         validationError = "Please enter a service or compliance name."
-                        return@Button
+                        return@TactilePrimaryButton
                     }
                     val intervalMi = if (tracksMileage) intervalMilesText.toLongOrNull() else null
                     val nextOdo = if (tracksMileage) nextDueOdoText.toLongOrNull() else null
@@ -667,17 +672,17 @@ fun MaintenanceFormSheet(
                     if (tracksMileage) {
                         if (intervalMi != null && intervalMi !in 100L..500_000L) {
                             validationError = "Mileage interval must be between 100 and 500,000 mi."
-                            return@Button
+                            return@TactilePrimaryButton
                         }
                         if (nextOdo == null || nextOdo !in 0L..5_500_000L) {
                             validationError = "Enter a valid Next Due Odometer reading."
-                            return@Button
+                            return@TactilePrimaryButton
                         }
                     }
                     val intervalMo = if (tracksDate) intervalMonthsText.toLongOrNull() else null
                     if (tracksDate && intervalMo != null && intervalMo !in 1L..120L) {
                         validationError = "Interval months must be between 1 and 120."
-                        return@Button
+                        return@TactilePrimaryButton
                     }
                     val estCents = if (estimatedCostText.isBlank()) {
                         null
@@ -707,26 +712,10 @@ fun MaintenanceFormSheet(
                     )
                     onSave(item, isEdit)
                 },
-                enabled = !isSaving,
-                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
                     .testTag("maintenance_save_button"),
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                }
-                Text(
-                    text = if (isEdit) "Save Changes" else "Save PM / DOT Schedule",
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            )
         }
     }
 

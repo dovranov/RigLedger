@@ -169,6 +169,13 @@ object ReportExporter {
             if (tax.iftaUnassignedStateFills > 0) {
                 appendLine("  Note: ${tax.iftaUnassignedStateFills} fuel fill-up(s) missing 2-letter state code.")
             }
+            val dvir = data.dvirSummary
+            appendLine()
+            appendLine("DOT DVIR INSPECTION LOGS (49 CFR 396.11)")
+            appendLine(
+                "Total Logged: ${dvir.totalInspections} | Today Pre-Trip: ${if (dvir.todayPreTripDone) "Done" else "Pending"} | Open Defects: ${dvir.openDefectCount}" +
+                    if (dvir.outOfServiceCount > 0) " (${dvir.outOfServiceCount} OOS)" else ""
+            )
             appendLine()
             appendLine("Estimate for planning & CPA review — not formal tax advice.")
         }

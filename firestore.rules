@@ -156,6 +156,34 @@ service cloud.firestore {
         status in ['DRAFT', 'PAID'];
     }
 
+    function isValidCdlClass(cdlClass) {
+      return cdlClass is string &&
+        cdlClass.size() >= 1 &&
+        cdlClass.size() <= 16 &&
+        cdlClass in ['CLASS_A', 'CLASS_B', 'CLASS_C', 'NON_CDL'];
+    }
+
+    function isValidDvirInspectionType(kind) {
+      return kind is string &&
+        kind.size() >= 1 &&
+        kind.size() <= 24 &&
+        kind in ['PRE_TRIP', 'POST_TRIP', 'EN_ROUTE'];
+    }
+
+    function isValidDvirVehiclePreset(preset) {
+      return preset is string &&
+        preset.size() >= 1 &&
+        preset.size() <= 32 &&
+        preset in ['TRACTOR_TRAILER', 'REEFER_COMBO', 'FLATBED_COMBO', 'BOBTAIL_SOLO', 'QUICK_ROADSIDE'];
+    }
+
+    function isValidDvirStatus(status) {
+      return status is string &&
+        status.size() >= 1 &&
+        status.size() <= 24 &&
+        status in ['SATISFACTORY', 'DEFECTS_NOTED', 'DEFECTS_CORRECTED'];
+    }
+
     function truckExistsOrGeneral(userId, truckId) {
       return truckId == 'FLEET_GENERAL' ||
         exists(/databases/$(database)/documents/users/$(userId)/trucks/$(truckId));
@@ -221,6 +249,7 @@ service cloud.firestore {
         (!('gallons' in data) || data.gallons == null || (data.gallons is number && data.gallons >= 0 && data.gallons <= 10000)) &&
         (!('odometerMiles' in data) || data.odometerMiles == null || (data.odometerMiles is int && data.odometerMiles >= 0 && data.odometerMiles <= 5000000)) &&
         (!('stateCode' in data) || data.stateCode == null || (data.stateCode is string && data.stateCode.size() <= 10)) &&
+        (!('fuelCardProgram' in data) || data.fuelCardProgram == null || (data.fuelCardProgram is string && data.fuelCardProgram.size() <= 40)) &&
         (!('hasReceipt' in data) || data.hasReceipt is bool) &&
         (!('receiptPhotoBase64' in data) || data.receiptPhotoBase64 == null || (data.receiptPhotoBase64 is string && data.receiptPhotoBase64.size() <= 450000)) &&
         data.createdAt is timestamp &&
@@ -499,6 +528,78 @@ service cloud.firestore {
         data.updatedAt <= request.time;
     }
 
+    // Validation Blueprint: DriverProfile (singleton 'default' doc)
+    function isValidDriverProfile(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        data.fullName is string &&
+        data.fullName.size() >= 1 &&
+        data.fullName.size() <= 80 &&
+        (!('handleOrNickname' in data) || data.handleOrNickname == null || (data.handleOrNickname is string && data.handleOrNickname.size() <= 40)) &&
+        (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 80)) &&
+        (!('companyName' in data) || data.companyName == null || (data.companyName is string && data.companyName.size() <= 80)) &&
+        (!('mcNumber' in data) || data.mcNumber == null || (data.mcNumber is string && data.mcNumber.size() <= 24)) &&
+        (!('dotNumber' in data) || data.dotNumber == null || (data.dotNumber is string && data.dotNumber.size() <= 24)) &&
+        (!('cdlNumber' in data) || data.cdlNumber == null || (data.cdlNumber is string && data.cdlNumber.size() <= 32)) &&
+        isValidCdlClass(data.cdlClass) &&
+        (!('cdlState' in data) || data.cdlState == null || (data.cdlState is string && data.cdlState.size() <= 10)) &&
+        (!('cdlEndorsements' in data) || data.cdlEndorsements == null || (data.cdlEndorsements is string && data.cdlEndorsements.size() <= 40)) &&
+        (!('cdlExpirationMillis' in data) || data.cdlExpirationMillis == null || (data.cdlExpirationMillis is int && data.cdlExpirationMillis > 0 && data.cdlExpirationMillis <= 4102444800000)) &&
+        (!('medicalCardExpirationMillis' in data) || data.medicalCardExpirationMillis == null || (data.medicalCardExpirationMillis is int && data.medicalCardExpirationMillis > 0 && data.medicalCardExpirationMillis <= 4102444800000)) &&
+        (!('homeBaseCityState' in data) || data.homeBaseCityState == null || (data.homeBaseCityState is string && data.homeBaseCityState.size() <= 60)) &&
+        (!('yearsExperience' in data) || data.yearsExperience == null || (data.yearsExperience is int && data.yearsExperience >= 0 && data.yearsExperience <= 70)) &&
+        (!('emergencyContactName' in data) || data.emergencyContactName == null || (data.emergencyContactName is string && data.emergencyContactName.size() <= 80)) &&
+        (!('emergencyContactPhone' in data) || data.emergencyContactPhone == null || (data.emergencyContactPhone is string && data.emergencyContactPhone.size() <= 32)) &&
+        (!('bioOrNotes' in data) || data.bioOrNotes == null || (data.bioOrNotes is string && data.bioOrNotes.size() <= 400)) &&
+        (!('photoBase64' in data) || data.photoBase64 == null || (data.photoBase64 is string && data.photoBase64.size() <= 220000)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Validation Blueprint: DvirInspection
+    function isValidDvirInspection(data, userId) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.userId == userId &&
+        isValidId(data.truckId) &&
+        data.truckName is string &&
+        data.truckName.size() >= 1 &&
+        data.truckName.size() <= 80 &&
+        isValidDvirInspectionType(data.inspectionType) &&
+        isValidDvirVehiclePreset(data.vehiclePreset) &&
+        data.inspectionDateMillis is int &&
+        data.inspectionDateMillis > 0 &&
+        data.inspectionDateMillis <= 4102444800000 &&
+        data.odometerMiles is int &&
+        data.odometerMiles >= 0 &&
+        data.odometerMiles <= 5000000 &&
+        (!('trailerNumber' in data) || data.trailerNumber == null || (data.trailerNumber is string && data.trailerNumber.size() <= 40)) &&
+        (!('locationLabel' in data) || data.locationLabel == null || (data.locationLabel is string && data.locationLabel.size() <= 80)) &&
+        data.driverName is string &&
+        data.driverName.size() >= 1 &&
+        data.driverName.size() <= 80 &&
+        data.checkedItemIds is list &&
+        data.checkedItemIds.size() <= 25 &&
+        data.defectItemIds is list &&
+        data.defectItemIds.size() <= 25 &&
+        data.outOfServiceDefect is bool &&
+        isValidDvirStatus(data.status) &&
+        (!('defectNotes' in data) || data.defectNotes == null || (data.defectNotes is string && data.defectNotes.size() <= 500)) &&
+        (!('correctiveActionNotes' in data) || data.correctiveActionNotes == null || (data.correctiveActionNotes is string && data.correctiveActionNotes.size() <= 500)) &&
+        (!('mechanicSignOff' in data) || data.mechanicSignOff == null || (data.mechanicSignOff is string && data.mechanicSignOff.size() <= 80)) &&
+        data.driverCertified is bool &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
     // User-scoped collections (root user doc itself is explicitly locked down)
     match /users/{userId} {
       allow read, write: if false;
@@ -606,6 +707,7 @@ service cloud.firestore {
             'gallons',
             'odometerMiles',
             'stateCode',
+            'fuelCardProgram',
             'hasReceipt',
             'receiptPhotoBase64',
             'createdAt',
@@ -637,6 +739,7 @@ service cloud.firestore {
               'gallons',
               'odometerMiles',
               'stateCode',
+              'fuelCardProgram',
               'hasReceipt',
               'receiptPhotoBase64',
               'updatedAt'
@@ -1209,6 +1312,171 @@ service cloud.firestore {
             ]) ||
             // Action: Quick status toggle (Draft <-> Paid)
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            // Action: Batch truck rename or delete reassignment
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckId', 'truckName', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['truckName', 'updatedAt'])
+          ) &&
+          (
+            incoming().truckId == existing().truckId ||
+            truckExistsOrGeneral(userId, incoming().truckId)
+          );
+      }
+
+      // Driver Profile & Avatar (singleton 'default' doc only)
+      match /driver_profiles/{profileId} {
+        allow list: if false;
+        allow get, delete: if isOwner(userId) && profileId == 'default';
+
+        allow create: if isOwner(userId) &&
+          profileId == 'default' &&
+          incoming().keys().hasAll([
+            'userId',
+            'fullName',
+            'cdlClass',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'fullName',
+            'handleOrNickname',
+            'phone',
+            'email',
+            'companyName',
+            'mcNumber',
+            'dotNumber',
+            'cdlNumber',
+            'cdlClass',
+            'cdlState',
+            'cdlEndorsements',
+            'cdlExpirationMillis',
+            'medicalCardExpirationMillis',
+            'homeBaseCityState',
+            'yearsExperience',
+            'emergencyContactName',
+            'emergencyContactPhone',
+            'bioOrNotes',
+            'photoBase64',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidDriverProfile(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          profileId == 'default' &&
+          isValidDriverProfile(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName',
+            'handleOrNickname',
+            'phone',
+            'email',
+            'companyName',
+            'mcNumber',
+            'dotNumber',
+            'cdlNumber',
+            'cdlClass',
+            'cdlState',
+            'cdlEndorsements',
+            'cdlExpirationMillis',
+            'medicalCardExpirationMillis',
+            'homeBaseCityState',
+            'yearsExperience',
+            'emergencyContactName',
+            'emergencyContactPhone',
+            'bioOrNotes',
+            'photoBase64',
+            'updatedAt'
+          ]);
+      }
+
+      // Pre-Trip & Post-Trip DVIR Inspection Logs (FMCSA 49 CFR 396.11)
+      match /dvir_inspections/{inspectionId} {
+        allow list: if isOwner(userId) && isBoundedList(200);
+        allow get, delete: if isOwner(userId) && isValidId(inspectionId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(inspectionId) &&
+          incoming().keys().hasAll([
+            'userId',
+            'truckId',
+            'truckName',
+            'inspectionType',
+            'vehiclePreset',
+            'inspectionDateMillis',
+            'odometerMiles',
+            'driverName',
+            'checkedItemIds',
+            'defectItemIds',
+            'outOfServiceDefect',
+            'status',
+            'driverCertified',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId',
+            'truckId',
+            'truckName',
+            'inspectionType',
+            'vehiclePreset',
+            'inspectionDateMillis',
+            'odometerMiles',
+            'trailerNumber',
+            'locationLabel',
+            'driverName',
+            'checkedItemIds',
+            'defectItemIds',
+            'outOfServiceDefect',
+            'status',
+            'defectNotes',
+            'correctiveActionNotes',
+            'mechanicSignOff',
+            'driverCertified',
+            'createdAt',
+            'updatedAt'
+          ]) &&
+          isValidDvirInspection(incoming(), userId) &&
+          truckExistsOrGeneral(userId, incoming().truckId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(inspectionId) &&
+          isValidDvirInspection(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          hasMonotonicUpdateTime() &&
+          (
+            // Action: Edit full DVIR inspection or log corrective action
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'truckId',
+              'truckName',
+              'inspectionType',
+              'vehiclePreset',
+              'inspectionDateMillis',
+              'odometerMiles',
+              'trailerNumber',
+              'locationLabel',
+              'driverName',
+              'checkedItemIds',
+              'defectItemIds',
+              'outOfServiceDefect',
+              'status',
+              'defectNotes',
+              'correctiveActionNotes',
+              'mechanicSignOff',
+              'driverCertified',
+              'updatedAt'
+            ]) ||
+            // Action: Mark defects corrected with mechanic sign-off
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'outOfServiceDefect',
+              'correctiveActionNotes',
+              'mechanicSignOff',
+              'updatedAt'
+            ]) ||
             // Action: Batch truck rename or delete reassignment
             incoming().diff(existing()).affectedKeys().hasOnly(['truckId', 'truckName', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly(['truckName', 'updatedAt'])

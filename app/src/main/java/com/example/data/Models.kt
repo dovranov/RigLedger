@@ -332,6 +332,7 @@ data class Expense(
     val gallons: Double? = null,
     val odometerMiles: Long? = null,
     val stateCode: String? = null,
+    val fuelCardProgram: String? = null,
     val hasReceipt: Boolean = false,
     val receiptPhotoBase64: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -353,6 +354,17 @@ data class Expense(
             null
         }
 }
+
+val FUEL_CARD_LOYALTY_PRESETS: List<String> = listOf(
+    "Pilot Flying J",
+    "Love's",
+    "TA / Petro",
+    "RTS Fuel Card",
+    "Mudflap",
+    "NASTC",
+    "EFS / Comdata",
+    "WEX",
+)
 
 @Keep
 @IgnoreExtraProperties

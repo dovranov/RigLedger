@@ -6,11 +6,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +21,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +44,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -46,12 +52,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,8 +77,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,18 +93,22 @@ import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.FLEET_GENERAL_TRUCK_ID
 import com.example.data.FLEET_GENERAL_TRUCK_NAME
+import com.example.data.FUEL_CARD_LOYALTY_PRESETS
+import com.example.data.IftaJurisdictionValidator
 import com.example.data.PaymentMethod
 import com.example.data.Truck
 import com.example.data.formatDateShort
 import com.example.data.formatDollarsInput
 import com.example.data.parseDollarsToCents
 import com.example.ui.components.ReceiptPhotoViewerDialog
+import com.example.ui.components.TactilePrimaryButton
 import com.example.ui.components.decodeBase64ToBitmap
 import com.example.ui.components.decodeReceiptUriToBitmap
 import com.example.ui.components.encodeReceiptBitmapToBase64
 import com.example.ui.components.rememberCameraReceiptCapture
 import com.example.ui.components.rememberReceiptImageBitmap
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.ReceiptParseState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -177,6 +193,7 @@ fun ExpenseFormSheet(
         mutableStateOf(existingExpense?.odometerMiles?.takeIf { it > 0L }?.toString().orEmpty())
     }
     var stateCode by remember { mutableStateOf(existingExpense?.stateCode.orEmpty()) }
+    var fuelCardProgram by remember { mutableStateOf(existingExpense?.fuelCardProgram.orEmpty()) }
     var receiptPhotoBase64 by remember {
         mutableStateOf(loadedReceiptBase64 ?: existingExpense?.receiptPhotoBase64)
     }
@@ -191,6 +208,7 @@ fun ExpenseFormSheet(
     }
 
     var validationError by remember { mutableStateOf<String?>(null) }
+    var stateCodeError by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showQuickParseInput by remember { mutableStateOf(false) }
@@ -200,6 +218,15 @@ fun ExpenseFormSheet(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val formScrollState = rememberScrollState()
+    var localSubmitPending by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isSaving) {
+        if (!isSaving) {
+            localSubmitPending = false
+        }
+    }
+
     val receiptImageBitmap = rememberReceiptImageBitmap(receiptPhotoBase64)
 
     val launchCameraCapture = rememberCameraReceiptCapture(
@@ -280,10 +307,15 @@ fun ExpenseFormSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .imePadding(),
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(formScrollState)
                 .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // Header
@@ -761,6 +793,12 @@ fun ExpenseFormSheet(
                         selected = selectedCategory == cat,
                         onClick = {
                             selectedCategory = cat
+                            if (cat != ExpenseCategory.FUEL) {
+                                stateCodeError = null
+                                if (validationError == IftaJurisdictionValidator.INVALID_STATE_MESSAGE) {
+                                    validationError = null
+                                }
+                            }
                             if (!isEdit) {
                                 recurring = cat.fixedByDefault
                                 if (cat == ExpenseCategory.FUEL) {
@@ -918,20 +956,82 @@ fun ExpenseFormSheet(
                             .weight(1f)
                             .testTag("expense_gallons_input"),
                     )
+                    val stateFullName = IftaJurisdictionValidator.fullName(stateCode)
                     OutlinedTextField(
                         value = stateCode,
                         onValueChange = { input ->
-                            if (input.length <= 4) stateCode = input.uppercase()
+                            val lettersOnly = input.filter { it.isLetter() }.uppercase(Locale.US).take(2)
+                            stateCode = lettersOnly
+                            stateCodeError = null
+                            if (validationError == IftaJurisdictionValidator.INVALID_STATE_MESSAGE) {
+                                validationError = null
+                            }
                         },
                         label = { Text("State (IFTA)") },
                         placeholder = { Text("TX") },
+                        isError = stateCodeError != null,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            errorBorderColor = WarningAmber,
+                            errorLabelColor = WarningAmber,
+                            errorSupportingTextColor = WarningAmber,
+                            errorCursorColor = WarningAmber,
+                        ),
+                        supportingText = when {
+                            stateCodeError != null -> {
+                                {
+                                    Text(
+                                        text = stateCodeError!!,
+                                        color = WarningAmber,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.testTag("expense_state_error"),
+                                    )
+                                }
+                            }
+                            stateFullName != null -> {
+                                { Text(stateFullName) }
+                            }
+                            else -> null
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
-                            .weight(0.75f)
+                            .weight(0.85f)
                             .testTag("expense_state_input"),
                     )
+                }
+                val stateSuggestions = remember(stateCode) {
+                    if (stateCode.isNotBlank() && !IftaJurisdictionValidator.isValid(stateCode)) {
+                        IftaJurisdictionValidator.search(stateCode, limit = 6)
+                    } else {
+                        emptyList()
+                    }
+                }
+                if (stateSuggestions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        stateSuggestions.forEach { (code, name) ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    stateCode = code
+                                    stateCodeError = null
+                                    if (validationError == IftaJurisdictionValidator.INVALID_STATE_MESSAGE) {
+                                        validationError = null
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                label = { Text("$code · $name") },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("expense_state_suggestion_${code.lowercase(Locale.US)}"),
+                            )
+                        }
+                    }
                 }
                 if (livePpg != null) {
                     Box(
@@ -952,6 +1052,61 @@ fun ExpenseFormSheet(
                         )
                     }
                 }
+            }
+
+            // Fuel Card / Loyalty Program (shown strictly for Fuel category)
+            if (selectedCategory == ExpenseCategory.FUEL) {
+                Text(
+                    text = "Fuel Card / Loyalty Program",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FUEL_CARD_LOYALTY_PRESETS.forEach { program ->
+                        val isSelected = fuelCardProgram.equals(program, ignoreCase = true)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                if (isSelected) {
+                                    fuelCardProgram = ""
+                                } else {
+                                    fuelCardProgram = program
+                                    if (!isEdit) {
+                                        paymentMethod = PaymentMethod.FUEL_CARD
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            label = { Text(program) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(
+                                    "fuel_card_preset_${program.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}"
+                                ),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = fuelCardProgram,
+                    onValueChange = { if (it.length <= 40) fuelCardProgram = it },
+                    label = { Text("Fuel Card / Rewards (Optional)") },
+                    placeholder = { Text("Pilot Flying J, Love's, RTS, Mudflap…") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("expense_fuel_card_input"),
+                )
             }
 
             // Vendor + Odometer
@@ -1065,88 +1220,112 @@ fun ExpenseFormSheet(
                 }
             }
 
-            validationError?.let { err ->
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
+            // End of scrollable form fields
+        }
 
-            // Save Button
-            Button(
-                onClick = {
-                    val cents = parseDollarsToCents(amountText)
-                    val cleanTitle = title.trim().ifEmpty { selectedCategory.label }
-                    val gal = gallonsText.trim().toDoubleOrNull()
-                    val odo = odometerText.trim().toLongOrNull()
-
-                    when {
-                        cents == null || cents < 1L -> {
-                            validationError = "Enter an expense amount greater than $0.00."
-                        }
-                        cents > 1_000_000_000L -> {
-                            validationError = "Amount exceeds maximum allowed value."
-                        }
-                        gal != null && (gal < 0.0 || gal > 10_000.0) -> {
-                            validationError = "Gallons must be between 0 and 10,000."
-                        }
-                        odo != null && (odo < 0L || odo > 5_000_000L) -> {
-                            validationError = "Odometer must be between 0 and 5,000,000 miles."
-                        }
-                        else -> {
-                            val resolvedTruckExists = selectedTruckId == FLEET_GENERAL_TRUCK_ID ||
-                                trucks.any { it.id == selectedTruckId }
-                            val finalTruckId = if (resolvedTruckExists) selectedTruckId else FLEET_GENERAL_TRUCK_ID
-                            val finalTruckName = if (resolvedTruckExists) selectedTruckName else FLEET_GENERAL_TRUCK_NAME
-                            val model = (existingExpense ?: Expense()).copy(
-                                truckId = finalTruckId,
-                                truckName = finalTruckName,
-                                category = selectedCategory.name,
-                                title = cleanTitle,
-                                amountCents = cents,
-                                expenseDateMillis = expenseDateMillis,
-                                vendor = vendor.trim().takeIf { it.isNotEmpty() },
-                                notes = notes.trim().takeIf { it.isNotEmpty() },
-                                paymentMethod = paymentMethod.name,
-                                recurring = recurring,
-                                taxDeductible = taxDeductible,
-                                gallons = if (selectedCategory == ExpenseCategory.FUEL) gal?.takeIf { it > 0.0 } else null,
-                                odometerMiles = odo,
-                                stateCode = if (selectedCategory == ExpenseCategory.FUEL) {
-                                    stateCode.trim().uppercase().takeIf { it.isNotEmpty() }
-                                } else {
-                                    null
-                                },
-                                hasReceipt = !receiptPhotoBase64.isNullOrBlank() ||
-                                    (!receiptModified && (existingExpense?.hasReceiptPhoto == true)),
-                                receiptPhotoBase64 = receiptPhotoBase64?.takeIf { it.isNotBlank() },
-                            )
-                            onSave(model, isEdit, receiptModified || !isEdit)
-                        }
-                    }
-                },
-                enabled = !isSaving,
-                shape = RoundedCornerShape(16.dp),
+        // Sticky Bottom Action Bar with validation banner + tactile Save Expense button
+        val isBusySaving = isSaving || localSubmitPending
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("expense_form_save_button"),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                validationError?.let { err ->
                     Text(
-                        text = if (isEdit) "Save Changes" else "Save Expense",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("expense_form_validation_error"),
                     )
                 }
+
+                TactilePrimaryButton(
+                    text = if (isEdit) "Save Changes" else "Save Expense",
+                    isLoading = isBusySaving,
+                    loadingText = "Saving…",
+                    onClick = {
+                        val cents = parseDollarsToCents(amountText)
+                        val cleanTitle = title.trim().ifEmpty { selectedCategory.label }
+                        val gal = gallonsText.trim().toDoubleOrNull()
+                        val odo = odometerText.trim().toLongOrNull()
+                        val trimmedState = IftaJurisdictionValidator.normalize(stateCode)
+                        val invalidFuelState = selectedCategory == ExpenseCategory.FUEL &&
+                            trimmedState.isNotEmpty() &&
+                            !IftaJurisdictionValidator.isValid(trimmedState)
+
+                        when {
+                            cents == null || cents < 1L -> {
+                                validationError = "Enter an expense amount greater than $0.00."
+                            }
+                            cents > 1_000_000_000L -> {
+                                validationError = "Amount exceeds maximum allowed value."
+                            }
+                            gal != null && (gal < 0.0 || gal > 10_000.0) -> {
+                                validationError = "Gallons must be between 0 and 10,000."
+                            }
+                            invalidFuelState -> {
+                                stateCodeError = IftaJurisdictionValidator.INVALID_STATE_MESSAGE
+                                validationError = IftaJurisdictionValidator.INVALID_STATE_MESSAGE
+                            }
+                            odo != null && (odo < 0L || odo > 5_000_000L) -> {
+                                validationError = "Odometer must be between 0 and 5,000,000 miles."
+                            }
+                            else -> {
+                                stateCodeError = null
+                                validationError = null
+                                localSubmitPending = true
+                                val resolvedTruckExists = selectedTruckId == FLEET_GENERAL_TRUCK_ID ||
+                                    trucks.any { it.id == selectedTruckId }
+                                val finalTruckId = if (resolvedTruckExists) selectedTruckId else FLEET_GENERAL_TRUCK_ID
+                                val finalTruckName = if (resolvedTruckExists) selectedTruckName else FLEET_GENERAL_TRUCK_NAME
+                                val model = (existingExpense ?: Expense()).copy(
+                                    truckId = finalTruckId,
+                                    truckName = finalTruckName,
+                                    category = selectedCategory.name,
+                                    title = cleanTitle,
+                                    amountCents = cents,
+                                    expenseDateMillis = expenseDateMillis,
+                                    vendor = vendor.trim().takeIf { it.isNotEmpty() },
+                                    notes = notes.trim().takeIf { it.isNotEmpty() },
+                                    paymentMethod = paymentMethod.name,
+                                    recurring = recurring,
+                                    taxDeductible = taxDeductible,
+                                    gallons = if (selectedCategory == ExpenseCategory.FUEL) gal?.takeIf { it > 0.0 } else null,
+                                    odometerMiles = odo,
+                                    stateCode = if (selectedCategory == ExpenseCategory.FUEL) {
+                                        IftaJurisdictionValidator.normalizeValidOrNull(trimmedState)
+                                    } else {
+                                        null
+                                    },
+                                    fuelCardProgram = if (selectedCategory == ExpenseCategory.FUEL) {
+                                        fuelCardProgram.trim().takeIf { it.isNotEmpty() }
+                                    } else {
+                                        null
+                                    },
+                                    hasReceipt = !receiptPhotoBase64.isNullOrBlank() ||
+                                        (!receiptModified && (existingExpense?.hasReceiptPhoto == true)),
+                                    receiptPhotoBase64 = receiptPhotoBase64?.takeIf { it.isNotBlank() },
+                                )
+                                onSave(model, isEdit, receiptModified || !isEdit)
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("expense_form_save_button"),
+                )
             }
+        }
         }
     }
 

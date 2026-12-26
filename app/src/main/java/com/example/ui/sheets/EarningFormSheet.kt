@@ -1,5 +1,6 @@
 package com.example.ui.sheets
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ai.AttachedDocument
 import com.example.ai.ParsedEarningDraft
 import com.example.data.Earning
 import com.example.data.EarningCategory
@@ -69,9 +71,12 @@ import com.example.data.formatDateShort
 import com.example.data.formatDollarsInput
 import com.example.data.formatPercent
 import com.example.data.parseDollarsToCents
+import com.example.ui.components.TactilePrimaryButton
+import com.example.ui.earnings.EarningsScanAutoEntryCard
 import com.example.ui.theme.DieselEmerald
 import com.example.ui.theme.HighwayAmber
 import com.example.ui.theme.MonoFontFamily
+import com.example.viewmodel.EarningParseState
 import java.util.Locale
 import kotlin.math.roundToLong
 
@@ -85,8 +90,14 @@ fun EarningFormSheet(
     initialTruckId: String?,
     trucks: List<Truck>,
     isSaving: Boolean,
+    defaultDriverSplitPercent: Double = 80.0,
     prefillDraft: ParsedEarningDraft? = null,
     onConsumePrefill: () -> Unit = {},
+    earningParseState: EarningParseState = EarningParseState.Idle,
+    onScanEarningBitmap: (Bitmap) -> Unit = {},
+    onScanEarningDocument: (AttachedDocument) -> Unit = {},
+    onQuickParseEarningNote: (String) -> Unit = {},
+    onConsumeParseState: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (Earning, Boolean) -> Unit,
     onDelete: (String) -> Unit,
@@ -126,7 +137,7 @@ fun EarningFormSheet(
         mutableStateOf(existingEarning?.let { formatDollarsInput(it.amountCents) }.orEmpty())
     }
     var driverShareText by remember {
-        val initialPct = existingEarning?.clampedDriverPercent ?: 80.0
+        val initialPct = existingEarning?.clampedDriverPercent ?: defaultDriverSplitPercent.coerceIn(10.0, 100.0)
         val formatted = if (kotlin.math.abs(initialPct - initialPct.roundToLong().toDouble()) < 0.05) {
             initialPct.roundToLong().toString()
         } else {
@@ -150,30 +161,44 @@ fun EarningFormSheet(
     var notes by remember { mutableStateOf(existingEarning?.notes.orEmpty()) }
 
     var validationError by remember { mutableStateOf<String?>(null) }
+    var aiAutoFillNotice by remember { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val autoFilledNoticeText = stringResource(R.string.earning_scan_autofilled_notice)
+
+    fun applyDraftToForm(draft: ParsedEarningDraft) {
+        selectedCategory = draft.category
+        if (draft.title.isNotBlank()) title = draft.title
+        draft.amountCents?.let { amountText = formatDollarsInput(it) }
+        draft.brokerOrClient?.let { brokerOrClient = it }
+        draft.loadNumber?.let { loadNumber = it }
+        draft.originState?.let { originState = it }
+        draft.destinationState?.let { destinationState = it }
+        draft.loadedMiles?.let { loadedMilesText = it.toString() }
+        draft.driverSharePercent?.let { pct ->
+            driverShareText = if (kotlin.math.abs(pct - pct.roundToLong().toDouble()) < 0.05) {
+                pct.roundToLong().toString()
+            } else {
+                String.format(Locale.US, "%.1f", pct)
+            }
+        }
+        draft.status?.let { status = it }
+        draft.notes?.let { notes = it }
+        validationError = null
+        aiAutoFillNotice = autoFilledNoticeText
+    }
 
     LaunchedEffect(prefillDraft) {
         if (prefillDraft != null && !isEdit) {
-            selectedCategory = prefillDraft.category
-            title = prefillDraft.title
-            prefillDraft.amountCents?.let { amountText = formatDollarsInput(it) }
-            prefillDraft.brokerOrClient?.let { brokerOrClient = it }
-            prefillDraft.loadNumber?.let { loadNumber = it }
-            prefillDraft.originState?.let { originState = it }
-            prefillDraft.destinationState?.let { destinationState = it }
-            prefillDraft.loadedMiles?.let { loadedMilesText = it.toString() }
-            prefillDraft.driverSharePercent?.let { pct ->
-                driverShareText = if (kotlin.math.abs(pct - pct.roundToLong().toDouble()) < 0.05) {
-                    pct.roundToLong().toString()
-                } else {
-                    String.format(Locale.US, "%.1f", pct)
-                }
-            }
-            prefillDraft.notes?.let { notes = it }
-            validationError = null
+            applyDraftToForm(prefillDraft)
             onConsumePrefill()
         }
+    }
+
+    LaunchedEffect(earningParseState) {
+        val parsed = earningParseState as? EarningParseState.Success ?: return@LaunchedEffect
+        applyDraftToForm(parsed.draft)
+        onConsumeParseState()
     }
 
     val parsedCents = parseDollarsToCents(amountText)
@@ -246,6 +271,19 @@ fun EarningFormSheet(
                     }
                 }
             }
+
+            // Gemini AI Scan & Auto-Fill strip
+            EarningsScanAutoEntryCard(
+                earningParseState = earningParseState,
+                onScanBitmap = onScanEarningBitmap,
+                onScanDocument = onScanEarningDocument,
+                onQuickParseNote = onQuickParseEarningNote,
+                onClearError = onConsumeParseState,
+                compact = true,
+                autoFillNotice = aiAutoFillNotice,
+                onDismissNotice = { aiAutoFillNotice = null },
+                testTagPrefix = "earning_form_scan",
+            )
 
             // Earning Category picker
             Text(
@@ -691,7 +729,9 @@ fun EarningFormSheet(
             }
 
             // Save Button
-            Button(
+            TactilePrimaryButton(
+                text = if (isEdit) "Save Changes" else "Save Load Earning",
+                isLoading = isSaving,
                 onClick = {
                     val cents = parseDollarsToCents(amountText)
                     val pct = driverShareText.trim().toDoubleOrNull()
@@ -744,27 +784,10 @@ fun EarningFormSheet(
                         }
                     }
                 },
-                enabled = !isSaving,
-                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
                     .testTag("earning_form_save_button"),
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Text(
-                        text = if (isEdit) "Save Changes" else "Save Load Earning",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
+            )
         }
     }
 
