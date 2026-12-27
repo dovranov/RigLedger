@@ -143,6 +143,28 @@ class FleetAiViewModel(
         }
     }
 
+    fun parseFuelStopReceipt(bitmap: Bitmap) {
+        viewModelScope.launch {
+            _receiptParseState.value = ReceiptParseState.Parsing
+            try {
+                val draft = aiService.parseFuelStopFromReceipt(bitmap)
+                _receiptParseState.value = ReceiptParseState.Success(draft)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(AI_VM_TAG, "Fuel receipt scan timed out after fallback attempt", e)
+                _receiptParseState.value = ReceiptParseState.Error(
+                    "Fuel receipt scan timed out. Please try again with a clearer photo."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_VM_TAG, "Fuel receipt scan failed", e)
+                _receiptParseState.value = ReceiptParseState.Error(
+                    e.localizedMessage ?: "Failed to read fuel receipt image."
+                )
+            }
+        }
+    }
+
     fun parseExpenseNote(note: String) {
         val clean = note.trim()
         if (clean.isEmpty()) {

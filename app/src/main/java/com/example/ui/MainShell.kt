@@ -151,6 +151,7 @@ import com.example.ai.AiChatRole
 import com.example.ai.AiHubTab
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
+import com.example.data.AccessorialDockTab
 import com.example.data.AppSettingsPreferences
 import com.example.data.CarrierInvoiceProfile
 import com.example.data.ComplianceDoc
@@ -158,6 +159,7 @@ import com.example.data.CompliancePacketExporter
 import com.example.data.DEMO_DISPLAY_NAME
 import com.example.data.DEMO_USER_ID
 import com.example.data.DemoFleetRepository
+import com.example.data.DetentionTimerState
 import com.example.data.DriverSettlementExporter
 import com.example.data.DvirPdfExporter
 import com.example.data.Earning
@@ -167,6 +169,7 @@ import com.example.data.ExpenseCategory
 import com.example.data.FleetRepository
 import com.example.data.FreightInvoiceExporter
 import com.example.data.MaintenanceItem
+import com.example.data.QuickFuelDefaults
 import com.example.data.RecurringBill
 import com.example.data.RoadBriefExporter
 import com.example.data.RoadModeConfig
@@ -202,10 +205,12 @@ import com.example.ui.reports.ReportsScreen
 import com.example.ui.reserves.ReservesScreen
 import com.example.ui.search.GlobalSearchDialog
 import com.example.ui.settings.SettingsScreen
+import com.example.ui.sheets.AccessorialsDockSheet
 import com.example.ui.sheets.BillFormSheet
 import com.example.ui.sheets.ComplianceDocFormSheet
 import com.example.ui.sheets.EarningFormSheet
 import com.example.ui.sheets.ExpenseFormSheet
+import com.example.ui.sheets.ExpressFuelStopSheet
 import com.example.ui.sheets.MaintenanceFormSheet
 import com.example.ui.sheets.ReserveGoalsSheet
 import com.example.ui.sheets.RoadModeCustomizerSheet
@@ -345,6 +350,12 @@ fun MainShell(
     val savedIftaEntries by prefStore.iftaWorksheetEntriesFlow.collectAsStateWithLifecycle(
         initialValue = emptyList(),
     )
+    val detentionTimerState by prefStore.detentionTimerStateFlow.collectAsStateWithLifecycle(
+        initialValue = DetentionTimerState(),
+    )
+    val quickFuelDefaults by prefStore.quickFuelDefaultsFlow.collectAsStateWithLifecycle(
+        initialValue = QuickFuelDefaults(),
+    )
     val loadedDriverProfile = (uiState as? UiState.Success)?.data?.driverProfile
     val headerAvatarBitmap = rememberReceiptImageBitmap(loadedDriverProfile?.photoBase64)
     val headerDriverName = loadedDriverProfile?.fullName?.takeIf { it.isNotBlank() }
@@ -369,6 +380,12 @@ fun MainShell(
     var aiHubInitialRole by remember { mutableStateOf<AiChatRole?>(null) }
 
     // Modal sheet states
+    var showExpressFuelSheet by remember { mutableStateOf(false) }
+    var expressFuelInitialReceiptBase64 by remember { mutableStateOf<String?>(null) }
+    var expressFuelInitialCaptureError by remember { mutableStateOf<String?>(null) }
+    var showAccessorialsSheet by remember { mutableStateOf(false) }
+    var accessorialsInitialTab by remember { mutableStateOf(AccessorialDockTab.DETENTION) }
+
     var showExpenseSheet by remember { mutableStateOf(false) }
     var editingExpense by remember { mutableStateOf<Expense?>(null) }
     var presetExpenseCategory by remember { mutableStateOf(ExpenseCategory.FUEL) }
@@ -436,6 +453,27 @@ fun MainShell(
         cameraTargetExpense = expense
         launchReceiptCameraForExpense()
     }
+
+    // 1-Tap Fuel Stop OCR camera launcher: immediately snaps receipt -> opens sheet & parses
+    // gallons, $/gal, and state IFTA fuel tax automatically (gracefully falls back to sheet on error).
+    val launchOneTapFuelCamera = rememberCameraReceiptCapture(
+        onCaptured = { bitmap, base64 ->
+            expressFuelInitialReceiptBase64 = base64
+            expressFuelInitialCaptureError = null
+            showExpressFuelSheet = true
+            aiViewModel.parseFuelStopReceipt(bitmap)
+        },
+        onError = { errMsg ->
+            expressFuelInitialReceiptBase64 = null
+            expressFuelInitialCaptureError = errMsg
+            showExpressFuelSheet = true
+        },
+        onCancelled = {
+            expressFuelInitialReceiptBase64 = null
+            expressFuelInitialCaptureError = null
+            showExpressFuelSheet = true
+        },
+    )
 
     val launchCameraForComplianceDoc = rememberCameraReceiptCapture(
         onCaptured = { _, base64 ->
@@ -1124,6 +1162,7 @@ fun MainShell(
                                         editingTruck = null
                                         showTruckSheet = true
                                     }
+                                    MainTab.FUEL_CALC -> launchOneTapFuelCamera()
                                     else -> openNewExpense(ExpenseCategory.FUEL, null)
                                 }
                             },
@@ -1270,7 +1309,7 @@ fun MainShell(
                                     roadModeConfig = roadModeConfig,
                                     onRoadQuickAction = { action ->
                                         when (action) {
-                                            RoadQuickAction.LOG_FUEL -> openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId)
+                                            RoadQuickAction.LOG_FUEL -> launchOneTapFuelCamera()
                                             RoadQuickAction.LOG_LOAD -> openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId)
                                             RoadQuickAction.LOG_EXPENSE -> openNewExpense(ExpenseCategory.OTHER, data.selectedTruckId)
                                             RoadQuickAction.QUOTE_LOAD -> {
@@ -1306,6 +1345,21 @@ fun MainShell(
                                         aiHubInitialRole = role
                                         showAiAdvisorSheet = true
                                     },
+                                    detentionTimerState = detentionTimerState,
+                                    onOpenExpressFuel = { launchOneTapFuelCamera() },
+                                    onOpenAccessorialsDock = { tab ->
+                                        accessorialsInitialTab = tab
+                                        showAccessorialsSheet = true
+                                    },
+                                    onToggleDetentionClock = {
+                                        val now = System.currentTimeMillis()
+                                        val updated = if (detentionTimerState.isRunning) {
+                                            detentionTimerState.pause(now)
+                                        } else {
+                                            detentionTimerState.start(now)
+                                        }
+                                        scope.launch { prefStore.saveDetentionTimerState(updated) }
+                                    },
                                 )
 
                                 MainTab.EXPENSES -> ExpensesLedgerScreen(
@@ -1333,6 +1387,12 @@ fun MainShell(
                                             data.selectedCategory ?: ExpenseCategory.FUEL,
                                             data.selectedTruckId,
                                         )
+                                    },
+                                    onOneTapFuelOcr = { launchOneTapFuelCamera() },
+                                    onOpenExpressFuelSheet = {
+                                        expressFuelInitialReceiptBase64 = null
+                                        expressFuelInitialCaptureError = null
+                                        showExpressFuelSheet = true
                                     },
                                     onLoadMoreExpenses = viewModel::loadMoreExpenses,
                                 )
@@ -1416,7 +1476,7 @@ fun MainShell(
                                         aiViewModel.runRoadOperationsAudit(roadModeConfig, data)
                                     },
                                     onClearAiRoadAudit = aiViewModel::clearRoadAudit,
-                                    onQuickLogFuel = { openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId) },
+                                    onQuickLogFuel = { launchOneTapFuelCamera() },
                                     onQuickLogLoad = { openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId) },
                                     onQuickLogExpense = { openNewExpense(ExpenseCategory.OTHER, data.selectedTruckId) },
                                     onOpenScanRateCon = { selectedTab = MainTab.EARNINGS },
@@ -1988,6 +2048,108 @@ fun MainShell(
                             }
 
                             // Sheets
+                            if (showExpressFuelSheet) {
+                                ExpressFuelStopSheet(
+                                    trucks = data.trucks,
+                                    initialTruckId = data.selectedTruckId,
+                                    quickDefaults = quickFuelDefaults,
+                                    isSaving = isSaving,
+                                    receiptParseState = receiptParseState,
+                                    initialReceiptBase64 = expressFuelInitialReceiptBase64,
+                                    initialCaptureError = expressFuelInitialCaptureError,
+                                    onToggleAutoLogOcr = { enabled ->
+                                        scope.launch { prefStore.setQuickFuelAutoLog(enabled) }
+                                    },
+                                    onScanReceiptBitmap = aiViewModel::parseFuelStopReceipt,
+                                    onConsumeParseState = aiViewModel::resetReceiptParseState,
+                                    onOpenFullExpenseForm = {
+                                        aiViewModel.resetReceiptParseState()
+                                        expressFuelInitialReceiptBase64 = null
+                                        expressFuelInitialCaptureError = null
+                                        showExpressFuelSheet = false
+                                        openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId)
+                                    },
+                                    onDismiss = {
+                                        aiViewModel.resetReceiptParseState()
+                                        expressFuelInitialReceiptBase64 = null
+                                        expressFuelInitialCaptureError = null
+                                        showExpressFuelSheet = false
+                                    },
+                                    onSaveFuelStop = { expense, fuelCardProgram, stateCode, toastSummary ->
+                                        viewModel.saveExpense(
+                                            expense = expense,
+                                            isEdit = false,
+                                            receiptModified = true,
+                                        ) {
+                                            scope.launch {
+                                                prefStore.saveQuickFuelDefaults(fuelCardProgram, stateCode)
+                                            }
+                                            aiViewModel.resetReceiptParseState()
+                                            expressFuelInitialReceiptBase64 = null
+                                            expressFuelInitialCaptureError = null
+                                            showExpressFuelSheet = false
+                                            viewModel.showMessage(toastSummary ?: "Fuel stop logged")
+                                        }
+                                    },
+                                )
+                            }
+
+                            if (showAccessorialsSheet) {
+                                AccessorialsDockSheet(
+                                    initialTab = accessorialsInitialTab,
+                                    timerState = detentionTimerState,
+                                    trucks = data.trucks,
+                                    initialTruckId = data.selectedTruckId,
+                                    defaultDriverSplitPercent = appSettings.defaultDriverSplitPercent,
+                                    isSaving = isSaving,
+                                    receiptParseState = receiptParseState,
+                                    onUpdateTimerState = { updated ->
+                                        scope.launch { prefStore.saveDetentionTimerState(updated) }
+                                    },
+                                    onScanLumperReceiptBitmap = aiViewModel::parseReceiptImage,
+                                    onConsumeParseState = aiViewModel::resetReceiptParseState,
+                                    onLogDetentionEarning = { earning, resetTimer ->
+                                        viewModel.saveEarning(earning = earning, isEdit = false) {
+                                            scope.launch { prefStore.saveDetentionTimerState(resetTimer) }
+                                            showAccessorialsSheet = false
+                                            viewModel.showMessage("Detention logged to Earnings")
+                                        }
+                                    },
+                                    onLogLayoverEarning = { earning ->
+                                        viewModel.saveEarning(earning = earning, isEdit = false) {
+                                            showAccessorialsSheet = false
+                                            viewModel.showMessage("Layover logged to Earnings")
+                                        }
+                                    },
+                                    onLogLumperFee = { lumperExpense, reimbursementEarning ->
+                                        viewModel.saveExpense(
+                                            expense = lumperExpense,
+                                            isEdit = false,
+                                            receiptModified = true,
+                                        ) {
+                                            if (reimbursementEarning != null) {
+                                                viewModel.saveEarning(
+                                                    earning = reimbursementEarning,
+                                                    isEdit = false,
+                                                ) {
+                                                    aiViewModel.resetReceiptParseState()
+                                                    showAccessorialsSheet = false
+                                                    viewModel.showMessage("Lumper expense & broker reimbursement logged")
+                                                }
+                                            } else {
+                                                aiViewModel.resetReceiptParseState()
+                                                showAccessorialsSheet = false
+                                                viewModel.showMessage("Lumper expense logged")
+                                            }
+                                        }
+                                    },
+                                    onDismiss = {
+                                        aiViewModel.resetReceiptParseState()
+                                        showAccessorialsSheet = false
+                                    },
+                                )
+                            }
+
                             if (showExpenseSheet) {
                                 val currentEdit = editingExpense
                                 LaunchedEffect(currentEdit?.id) {
@@ -2007,7 +2169,14 @@ fun MainShell(
                                     receiptParseState = receiptParseState,
                                     loadedReceiptBase64 = cachedEditReceipt,
                                     isLoadingReceipt = currentEdit?.id in loadingReceiptIds,
-                                    onScanReceiptBitmap = aiViewModel::parseReceiptImage,
+                                    onScanReceiptBitmap = { bitmap ->
+                                        val isFuel = (currentEdit?.categoryEnum ?: presetExpenseCategory) == ExpenseCategory.FUEL
+                                        if (isFuel) {
+                                            aiViewModel.parseFuelStopReceipt(bitmap)
+                                        } else {
+                                            aiViewModel.parseReceiptImage(bitmap)
+                                        }
+                                    },
                                     onQuickParseNote = aiViewModel::parseExpenseNote,
                                     onConsumeParseState = aiViewModel::resetReceiptParseState,
                                     onDismiss = {

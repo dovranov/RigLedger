@@ -89,6 +89,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.CabQuickCaptureHelpers
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.FLEET_GENERAL_TRUCK_ID
@@ -97,6 +98,7 @@ import com.example.data.FUEL_CARD_LOYALTY_PRESETS
 import com.example.data.IftaJurisdictionValidator
 import com.example.data.PaymentMethod
 import com.example.data.Truck
+import com.example.data.formatCurrency
 import com.example.data.formatDateShort
 import com.example.data.formatDollarsInput
 import com.example.data.parseDollarsToCents
@@ -107,6 +109,8 @@ import com.example.ui.components.decodeReceiptUriToBitmap
 import com.example.ui.components.encodeReceiptBitmapToBase64
 import com.example.ui.components.rememberCameraReceiptCapture
 import com.example.ui.components.rememberReceiptImageBitmap
+import com.example.ui.theme.DieselEmerald
+import com.example.ui.theme.DieselEmeraldDark
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.ReceiptParseState
@@ -278,15 +282,49 @@ fun ExpenseFormSheet(
             draft.vendor?.let { vendor = it }
             draft.gallons?.let { gallonsText = String.format(Locale.US, "%.2f", it) }
             draft.odometerMiles?.let { odometerText = it.toString() }
-            draft.stateCode?.let { stateCode = it }
-            draft.notes?.let { notes = it }
+            val validState = draft.stateCode?.let { IftaJurisdictionValidator.normalizeValidOrNull(it) }
+            if (validState != null) {
+                stateCode = validState
+                stateCodeError = null
+            } else {
+                draft.stateCode?.let { stateCode = it }
+            }
+            val inferredCard = draft.fuelCardProgram?.takeIf { it.isNotBlank() }
+                ?: CabQuickCaptureHelpers.inferFuelCardFromVendor(draft.vendor ?: draft.title)
+            if (draft.category == ExpenseCategory.FUEL && !inferredCard.isNullOrBlank()) {
+                fuelCardProgram = inferredCard
+            }
+            if (draft.category == ExpenseCategory.FUEL) {
+                val taxSummary = CabQuickCaptureHelpers.calculateFuelStopTaxSummary(
+                    stateCodeRaw = validState ?: draft.stateCode,
+                    gallons = draft.gallons,
+                    amountCents = draft.amountCents,
+                    explicitPricePerGallon = draft.pricePerGallon,
+                    receiptTaxRatePerGallon = draft.stateTaxRatePerGallon,
+                    receiptTaxPaidCents = draft.stateFuelTaxCents,
+                )
+                val fuelNote = CabQuickCaptureHelpers.buildFuelStopIftaNote(
+                    gallons = draft.gallons,
+                    pricePerGallon = draft.pricePerGallon,
+                    taxSummary = taxSummary,
+                    defGallons = draft.defGallons,
+                    extraNote = draft.notes,
+                )
+                if (!fuelNote.isNullOrBlank()) notes = fuelNote
+            } else {
+                draft.notes?.let { notes = it }
+            }
             paymentMethod = draft.paymentMethod
             taxDeductible = draft.taxDeductible
             recurring = draft.recurring
             validationError = null
             showQuickParseInput = false
             quickParseNote = ""
-            aiAutoFillNotice = "Fields auto-filled by Gemini — review and tap Save."
+            aiAutoFillNotice = if (draft.category == ExpenseCategory.FUEL) {
+                "Fuel OCR filled gallons, $/gal & state tax — review and tap Save."
+            } else {
+                "Fields auto-filled by Gemini — review and tap Save."
+            }
             onConsumeParseState()
         }
     }
@@ -1033,23 +1071,55 @@ fun ExpenseFormSheet(
                         }
                     }
                 }
-                if (livePpg != null) {
-                    Box(
+                val liveFuelTax = remember(stateCode, parsedGallons, parsedCents, livePpg) {
+                    CabQuickCaptureHelpers.calculateFuelStopTaxSummary(
+                        stateCodeRaw = stateCode,
+                        gallons = parsedGallons,
+                        amountCents = parsedCents,
+                        explicitPricePerGallon = livePpg,
+                    )
+                }
+                if (livePpg != null || liveFuelTax != null) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .background(DieselEmerald.copy(alpha = 0.12f))
+                            .border(1.dp, DieselEmerald.copy(alpha = 0.32f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("expense_form_fuel_tax_summary"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "Calculated fuel rate: $%.3f / gallon",
-                                livePpg,
-                            ),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
+                        if (livePpg != null) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "Pump price: $%.3f / gal",
+                                    livePpg,
+                                ),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = DieselEmeraldDark,
+                            )
+                        }
+                        liveFuelTax?.let { tax ->
+                            val taxDetail = buildString {
+                                append("${tax.stateCode} IFTA tax: ${String.format(Locale.US, "$%.3f/gal", tax.taxRatePerGallon)}")
+                                if (tax.estimatedStateTaxCents > 0L) {
+                                    append(" (${formatCurrency(tax.estimatedStateTaxCents)} paid)")
+                                }
+                                tax.preTaxBasePricePerGallon?.let { base ->
+                                    append(" · Net base ${String.format(Locale.US, "$%.3f/gal", base)}")
+                                }
+                            }
+                            Text(
+                                text = taxDetail,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ai.AiChatRole
 import com.example.ai.AiHubTab
+import com.example.data.AccessorialDockTab
+import com.example.data.DetentionTimerState
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.LedgerPeriodMode
@@ -137,6 +139,10 @@ fun OverviewScreen(
     onOpenAddEarning: () -> Unit,
     onOpenAddTruck: () -> Unit,
     onOpenAiHub: (AiHubTab, AiChatRole?) -> Unit,
+    detentionTimerState: DetentionTimerState = DetentionTimerState(),
+    onOpenExpressFuel: () -> Unit = { onQuickAddCategory(ExpenseCategory.FUEL) },
+    onOpenAccessorialsDock: (AccessorialDockTab) -> Unit = {},
+    onToggleDetentionClock: () -> Unit = {},
 ) {
     val visibleRoadWidgets = roadModeConfig.effectiveWidgets
     var showDeepAnalytics by rememberSaveable { mutableStateOf(false) }
@@ -153,6 +159,17 @@ fun OverviewScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // Live Detention Clock banner pinned at very top whenever a dock session is active
+            if (detentionTimerState.hasActiveSession) {
+                item(key = "overview_active_detention_banner") {
+                    ActiveDetentionLiveBanner(
+                        timerState = detentionTimerState,
+                        onOpenDetention = { onOpenAccessorialsDock(AccessorialDockTab.DETENTION) },
+                        onTogglePauseResume = onToggleDetentionClock,
+                    )
+                }
+            }
+
             // In Road Mode, Quick-Launch Dock stays first for cab ergonomics
             if (isRoadView) {
                 item(key = "overview_road_launch_banner") {
@@ -268,6 +285,15 @@ fun OverviewScreen(
                         onShowMath = { activeFormulaSpec = buildOverviewNetFormulaSpec(data) },
                     )
                 }
+            }
+
+            // Cab Quick-Capture: 1-tap Fuel Stop OCR + Detention Clock / Layover / Lumper
+            item(key = "overview_cab_quick_capture") {
+                CabQuickCaptureStrip(
+                    detentionTimerState = detentionTimerState,
+                    onOpenExpressFuel = onOpenExpressFuel,
+                    onOpenAccessorials = onOpenAccessorialsDock,
+                )
             }
 
             // Compact Quick-Launch strip below the Hero card in standard Overview
@@ -526,7 +552,7 @@ fun OverviewScreen(
                         item(key = "fuel_consumption_metrics") {
                             FuelConsumptionDashboardCard(
                                 data = data,
-                                onLogFuelClick = { onQuickAddCategory(ExpenseCategory.FUEL) },
+                                onLogFuelClick = onOpenExpressFuel,
                                 onOpenFuelCalculator = onOpenFuelCalculator,
                             )
                         }

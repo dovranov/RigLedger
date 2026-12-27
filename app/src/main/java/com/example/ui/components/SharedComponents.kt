@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.CabQuickCaptureHelpers
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.FLEET_GENERAL_TRUCK_ID
@@ -425,6 +426,46 @@ fun ExpenseListCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+
+                // Line 3 (Fuel entries): gallons · $/gal · State IFTA tax paid
+                if (expense.categoryEnum == ExpenseCategory.FUEL && (expense.gallons != null || !expense.stateCode.isNullOrBlank())) {
+                    val fuelTax = remember(expense.stateCode, expense.gallons, expense.amountCents) {
+                        CabQuickCaptureHelpers.calculateFuelStopTaxSummary(
+                            stateCodeRaw = expense.stateCode,
+                            gallons = expense.gallons,
+                            amountCents = expense.amountCents,
+                        )
+                    }
+                    val fuelMetricsLine = buildList {
+                        expense.gallons?.takeIf { it > 0.0 }?.let { gal ->
+                            add(String.format(Locale.US, "%.1f gal", gal))
+                        }
+                        expense.pricePerGallon?.takeIf { it > 0.0 }?.let { ppg ->
+                            add(String.format(Locale.US, "$%.3f/gal", ppg))
+                        }
+                        if (fuelTax != null) {
+                            if (fuelTax.estimatedStateTaxCents > 0L) {
+                                add("${fuelTax.stateCode} tax ${formatCurrency(fuelTax.estimatedStateTaxCents)}")
+                            } else {
+                                add("${fuelTax.stateCode} ${String.format(Locale.US, "$%.2f/gal", fuelTax.taxRatePerGallon)}")
+                            }
+                        }
+                    }.joinToString(" · ")
+                    if (fuelMetricsLine.isNotEmpty()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = fuelMetricsLine,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = DieselEmeraldDark,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
             if (expense.hasReceiptPhoto && onViewReceiptClick != null) {

@@ -3,6 +3,7 @@ package com.example.ui.expenses
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FilterListOff
+import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,6 +98,8 @@ fun ExpensesLedgerScreen(
     onCaptureReceiptClick: (Expense) -> Unit,
     onViewReceiptClick: (Expense) -> Unit,
     onAddExpenseClick: () -> Unit,
+    onOneTapFuelOcr: () -> Unit = onAddExpenseClick,
+    onOpenExpressFuelSheet: () -> Unit = onAddExpenseClick,
     onLoadMoreExpenses: () -> Unit = {},
 ) {
     val filteredCount = data.filteredExpenses.size
@@ -151,6 +156,75 @@ fun ExpensesLedgerScreen(
                     hasActiveFilters = hasActiveFilters,
                     onClearFilters = onClearFilters,
                 )
+            }
+
+            // 1-Tap Fuel Receipt OCR Quick-Capture Bar
+            item(key = "ledger_one_tap_fuel_ocr") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                            RoundedCornerShape(12.dp),
+                        )
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOneTapFuelOcr)
+                        .testTag("expenses_one_tap_fuel_ocr_button"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhotoCamera,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "1-Tap Fuel Receipt OCR",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Auto-log gallons, $/gal & state IFTA tax",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenExpressFuelSheet,
+                            modifier = Modifier.testTag("expenses_open_fuel_manual_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalGasStation,
+                                contentDescription = "Open Fuel Stop form",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             // Unified Search + Filters Toggle + Sort Dropdown

@@ -92,12 +92,32 @@ class FleetAiService {
                     description = "Diesel or fuel gallons purchased, if this is a fuel receipt/note.",
                     nullable = true,
                 ),
+                "pricePerGallon" to Schema.double(
+                    description = "Diesel pump price per gallon in US dollars (e.g., 3.899) if shown on a fuel receipt.",
+                    nullable = true,
+                ),
+                "stateTaxRatePerGallon" to Schema.double(
+                    description = "State diesel / IFTA motor fuel excise tax rate per gallon in dollars (e.g., 0.20, 0.741) if printed on the receipt.",
+                    nullable = true,
+                ),
+                "stateFuelTaxDollars" to Schema.double(
+                    description = "Total state motor fuel / IFTA tax amount in US dollars if itemized on the fuel receipt.",
+                    nullable = true,
+                ),
+                "defGallons" to Schema.double(
+                    description = "DEF (Diesel Exhaust Fluid) gallons purchased if itemized alongside diesel.",
+                    nullable = true,
+                ),
+                "fuelCardProgram" to Schema.string(
+                    description = "Fuel card or truck stop loyalty network detected on the receipt (e.g., 'Pilot Flying J', 'Love\\'s', 'TA / Petro', 'RTS Fuel Card', 'Mudflap', 'EFS / Comdata', 'WEX').",
+                    nullable = true,
+                ),
                 "odometerMiles" to Schema.integer(
                     description = "Truck odometer reading in miles if shown.",
                     nullable = true,
                 ),
                 "stateCode" to Schema.string(
-                    description = "Two-letter US state or Canadian province abbreviation for IFTA fuel tracking.",
+                    description = "Two-letter US state or Canadian province abbreviation for IFTA fuel tracking (read from station city/state header).",
                     nullable = true,
                 ),
                 "paymentMethod" to Schema.enumeration(
@@ -116,7 +136,9 @@ class FleetAiService {
                 ),
             ),
             optionalProperties = listOf(
-                "amountDollars", "vendor", "gallons", "odometerMiles", "stateCode", "notes",
+                "amountDollars", "vendor", "gallons", "pricePerGallon",
+                "stateTaxRatePerGallon", "stateFuelTaxDollars", "defGallons",
+                "fuelCardProgram", "odometerMiles", "stateCode", "notes",
             ),
         )
     }
@@ -581,6 +603,23 @@ class FleetAiService {
         return parseDraftJson(jsonString)
     }
 
+    suspend fun parseFuelStopFromReceipt(bitmap: Bitmap): ParsedExpenseDraft {
+        val scaledBitmap = scaleBitmapForAi(bitmap)
+        val prompt = content {
+            image(scaledBitmap)
+            text(
+                "Analyze this commercial diesel fuel receipt for an owner-operator IFTA log. " +
+                    "Extract exact diesel gallons, pump pricePerGallon, total amountDollars, " +
+                    "2-letter US state or Canadian province stateCode from the truck stop address, " +
+                    "any printed stateTaxRatePerGallon or stateFuelTaxDollars, defGallons if present, " +
+                    "odometerMiles/hub reading, truck stop vendor name, and fuelCardProgram (Pilot Flying J, Love's, TA / Petro, RTS, Mudflap, EFS/Comdata, WEX). " +
+                    "Set category to FUEL and return strict JSON."
+            )
+        }
+        val jsonString = streamStructuredJson(primaryExtractorModel, fallbackExtractorModel, prompt)
+        return parseDraftJson(jsonString).copy(category = ExpenseCategory.FUEL)
+    }
+
     suspend fun parseExpenseFromText(rawNote: String): ParsedExpenseDraft {
         val cleanNote = rawNote.trim()
         require(cleanNote.isNotEmpty()) { "Enter a brief note or receipt line to parse." }
@@ -976,31 +1015,60 @@ class FleetAiService {
     private fun parseDraftJson(jsonString: String): ParsedExpenseDraft {
         val json = JSONObject(jsonString)
         val title = json.optString("title", "").trim().ifEmpty { "Truck Expense" }.take(100)
-        val amountCents = json.optPositiveDouble("amountDollars")
+        val rawAmountCents = json.optPositiveDouble("amountDollars")
             ?.let { (it * 100.0).roundToLong() }
             ?.takeIf { it in 1L..1_000_000_000L }
         val category = ExpenseCategory.fromRaw(json.optString("category", ExpenseCategory.OTHER.name))
         val paymentMethod = PaymentMethod.fromRaw(json.optString("paymentMethod", PaymentMethod.CREDIT_CARD.name))
         val vendor = json.optNullableString("vendor")?.take(80)
-        val gallons = json.optPositiveDouble("gallons")?.takeIf { it <= 10_000.0 }
+        val rawGallons = json.optPositiveDouble("gallons")?.takeIf { it <= 10_000.0 }
+        val rawPricePerGallon = json.optPositiveDouble("pricePerGallon")?.takeIf { it in 0.50..25.0 }
+        val stateTaxRatePerGallon = json.optPositiveDouble("stateTaxRatePerGallon")?.takeIf { it <= 5.0 }
+        val stateFuelTaxCents = json.optPositiveDouble("stateFuelTaxDollars")
+            ?.let { (it * 100.0).roundToLong() }
+            ?.takeIf { it in 1L..100_000_000L }
+        val defGallons = json.optPositiveDouble("defGallons")?.takeIf { it <= 500.0 }
+        val fuelCardProgram = json.optNullableString("fuelCardProgram")?.take(40)
         val odometerMiles = json.optPositiveLong("odometerMiles")?.takeIf { it <= 5_000_000L }
         val stateCode = json.optNullableString("stateCode")?.uppercase(Locale.US)?.take(10)
         val notes = json.optNullableString("notes")?.take(400)
         val taxDeductible = json.optBoolean("taxDeductible", true)
         val recurring = json.optBoolean("recurring", category.fixedByDefault)
 
+        // 3-way reconciliation between Total ($), Gallons, and Price/Gal
+        val reconciledAmountCents = rawAmountCents ?: if (rawGallons != null && rawPricePerGallon != null) {
+            (rawGallons * rawPricePerGallon * 100.0).roundToLong().takeIf { it in 1L..1_000_000_000L }
+        } else {
+            null
+        }
+        val reconciledGallons = rawGallons ?: if (reconciledAmountCents != null && rawPricePerGallon != null) {
+            ((reconciledAmountCents / 100.0) / rawPricePerGallon).takeIf { it in 0.01..10_000.0 }
+        } else {
+            null
+        }
+        val reconciledPricePerGallon = rawPricePerGallon ?: if (reconciledAmountCents != null && reconciledGallons != null && reconciledGallons > 0.0) {
+            ((reconciledAmountCents / 100.0) / reconciledGallons).takeIf { it in 0.50..25.0 }
+        } else {
+            null
+        }
+
         return ParsedExpenseDraft(
             title = title,
-            amountCents = amountCents,
+            amountCents = reconciledAmountCents,
             category = category,
             vendor = vendor,
-            gallons = gallons,
+            gallons = reconciledGallons,
             odometerMiles = odometerMiles,
             stateCode = stateCode,
             paymentMethod = paymentMethod,
             notes = notes,
             taxDeductible = taxDeductible,
             recurring = recurring,
+            pricePerGallon = reconciledPricePerGallon,
+            stateTaxRatePerGallon = stateTaxRatePerGallon,
+            stateFuelTaxCents = stateFuelTaxCents,
+            defGallons = defGallons,
+            fuelCardProgram = fuelCardProgram,
         )
     }
 

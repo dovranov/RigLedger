@@ -251,6 +251,7 @@ private class GrantingTakePictureContract : ActivityResultContracts.TakePicture(
 fun rememberCameraReceiptCapture(
     onCaptured: (bitmap: Bitmap, base64: String) -> Unit,
     onError: (String) -> Unit,
+    onCancelled: () -> Unit = {},
 ): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -282,6 +283,7 @@ fun rememberCameraReceiptCapture(
             }
         } else {
             runCatching { file?.delete() }
+            onCancelled()
         }
     }
 

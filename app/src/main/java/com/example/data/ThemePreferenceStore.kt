@@ -420,6 +420,76 @@ class ThemePreferenceStore(context: Context) {
         }
     }
 
+    val detentionTimerStateFlow: Flow<DetentionTimerState> = appContext.themePreferencesDataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs ->
+            val startedRaw = prefs[KEY_DETENTION_STARTED_AT] ?: 0L
+            DetentionTimerState(
+                isRunning = prefs[KEY_DETENTION_IS_RUNNING] ?: false,
+                startedAtMillis = startedRaw.takeIf { it > 0L },
+                accumulatedMillis = (prefs[KEY_DETENTION_ACCUMULATED_MS] ?: 0L).coerceAtLeast(0L),
+                facilityName = prefs[KEY_DETENTION_FACILITY].orEmpty(),
+                brokerName = prefs[KEY_DETENTION_BROKER].orEmpty(),
+                loadNumber = prefs[KEY_DETENTION_LOAD_NUM].orEmpty(),
+                truckId = prefs[KEY_DETENTION_TRUCK_ID]?.takeIf { it.isNotBlank() },
+                freeHours = (prefs[KEY_DETENTION_FREE_HOURS] ?: 2.0).coerceIn(0.0, 12.0),
+                hourlyRateDollars = (prefs[KEY_DETENTION_HOURLY_RATE] ?: 75.0).coerceIn(0.0, 500.0),
+            )
+        }
+
+    suspend fun saveDetentionTimerState(state: DetentionTimerState) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            prefs[KEY_DETENTION_IS_RUNNING] = state.isRunning
+            prefs[KEY_DETENTION_STARTED_AT] = state.startedAtMillis ?: 0L
+            prefs[KEY_DETENTION_ACCUMULATED_MS] = state.accumulatedMillis.coerceAtLeast(0L)
+            prefs[KEY_DETENTION_FACILITY] = state.facilityName.trim().take(80)
+            prefs[KEY_DETENTION_BROKER] = state.brokerName.trim().take(64)
+            prefs[KEY_DETENTION_LOAD_NUM] = state.loadNumber.trim().take(32)
+            prefs[KEY_DETENTION_TRUCK_ID] = state.truckId.orEmpty().trim().take(64)
+            prefs[KEY_DETENTION_FREE_HOURS] = state.freeHours.coerceIn(0.0, 12.0)
+            prefs[KEY_DETENTION_HOURLY_RATE] = state.hourlyRateDollars.coerceIn(0.0, 500.0)
+        }
+    }
+
+    val quickFuelDefaultsFlow: Flow<QuickFuelDefaults> = appContext.themePreferencesDataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs ->
+            QuickFuelDefaults(
+                lastFuelCardProgram = prefs[KEY_QUICK_FUEL_CARD]?.takeIf { it.isNotBlank() },
+                lastStateCode = prefs[KEY_QUICK_FUEL_STATE]?.takeIf { it.isNotBlank() },
+                autoLogCleanOcr = prefs[KEY_QUICK_FUEL_AUTO_LOG] ?: true,
+            )
+        }
+
+    suspend fun saveQuickFuelDefaults(fuelCardProgram: String?, stateCode: String?) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            fuelCardProgram?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                prefs[KEY_QUICK_FUEL_CARD] = it.take(40)
+            }
+            stateCode?.trim()?.uppercase()?.takeIf { it.length == 2 }?.let {
+                prefs[KEY_QUICK_FUEL_STATE] = it
+            }
+        }
+    }
+
+    suspend fun setQuickFuelAutoLog(enabled: Boolean) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            prefs[KEY_QUICK_FUEL_AUTO_LOG] = enabled
+        }
+    }
+
     private companion object {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         val KEY_ACCENT_PALETTE = stringPreferencesKey("theme_accent_palette")
@@ -473,5 +543,19 @@ class ThemePreferenceStore(context: Context) {
         val KEY_SETTINGS_AUTO_OPEN_SCAN = androidx.datastore.preferences.core.booleanPreferencesKey("app_settings_auto_open_scan")
         val KEY_SETTINGS_CONFIRM_DELETE = androidx.datastore.preferences.core.booleanPreferencesKey("app_settings_confirm_delete")
         val KEY_IFTA_WORKSHEET_ENTRIES = stringPreferencesKey("ifta_worksheet_entries")
+
+        val KEY_DETENTION_IS_RUNNING = androidx.datastore.preferences.core.booleanPreferencesKey("detention_timer_running")
+        val KEY_DETENTION_STARTED_AT = androidx.datastore.preferences.core.longPreferencesKey("detention_timer_started_at")
+        val KEY_DETENTION_ACCUMULATED_MS = androidx.datastore.preferences.core.longPreferencesKey("detention_timer_accumulated_ms")
+        val KEY_DETENTION_FACILITY = stringPreferencesKey("detention_timer_facility")
+        val KEY_DETENTION_BROKER = stringPreferencesKey("detention_timer_broker")
+        val KEY_DETENTION_LOAD_NUM = stringPreferencesKey("detention_timer_load_num")
+        val KEY_DETENTION_TRUCK_ID = stringPreferencesKey("detention_timer_truck_id")
+        val KEY_DETENTION_FREE_HOURS = androidx.datastore.preferences.core.doublePreferencesKey("detention_timer_free_hours")
+        val KEY_DETENTION_HOURLY_RATE = androidx.datastore.preferences.core.doublePreferencesKey("detention_timer_hourly_rate")
+
+        val KEY_QUICK_FUEL_CARD = stringPreferencesKey("quick_fuel_last_card")
+        val KEY_QUICK_FUEL_STATE = stringPreferencesKey("quick_fuel_last_state")
+        val KEY_QUICK_FUEL_AUTO_LOG = androidx.datastore.preferences.core.booleanPreferencesKey("quick_fuel_auto_log_ocr")
     }
 }

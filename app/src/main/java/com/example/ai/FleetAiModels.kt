@@ -111,6 +111,11 @@ data class ParsedExpenseDraft(
     val notes: String?,
     val taxDeductible: Boolean,
     val recurring: Boolean,
+    val pricePerGallon: Double? = null,
+    val stateTaxRatePerGallon: Double? = null,
+    val stateFuelTaxCents: Long? = null,
+    val defGallons: Double? = null,
+    val fuelCardProgram: String? = null,
 )
 
 data class ParsedEarningDraft(
