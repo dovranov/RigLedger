@@ -360,7 +360,7 @@ fun MainShell(
     val headerAvatarBitmap = rememberReceiptImageBitmap(loadedDriverProfile?.photoBase64)
     val headerDriverName = loadedDriverProfile?.fullName?.takeIf { it.isNotBlank() }
         ?: currentUser?.displayName?.takeIf { it.isNotBlank() }
-        ?: if (isDemoMode) DEMO_DISPLAY_NAME else "Truck Ledger Driver"
+        ?: if (isDemoMode) DEMO_DISPLAY_NAME else "RigLedger Driver"
 
     LaunchedEffect(carrierInvoiceProfile.clampedPaymentTermsDays) {
         viewModel.updateInvoicePaymentTermsDays(carrierInvoiceProfile.clampedPaymentTermsDays)
@@ -651,7 +651,7 @@ fun MainShell(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "Open Truck Ledger AI Hub",
+                            contentDescription = "Open RigLedger AI Hub",
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }

@@ -392,7 +392,7 @@ fun OverviewScreen(
             if (data.expenses.isEmpty()) {
                 item(key = "empty_overview") {
                     EmptyLedgerBanner(
-                        title = "Start Your Truck Ledger",
+                        title = "Start Your RigLedger",
                         subtitle = "Log diesel fill-ups, monthly truck payments, shop repairs, tires, tolls, or insurance. Everything syncs safely to your account.",
                         buttonLabel = "Log First Expense",
                         onActionClick = onOpenAddExpense,

@@ -193,7 +193,7 @@ object DriverSettlementExporter {
                         carrierProfile.dotNumber.takeIf { it.isNotBlank() }?.let { "USDOT $it" },
                         carrierProfile.mcNumber.takeIf { it.isNotBlank() }?.let { "MC $it" },
                         carrierProfile.remitPhone.takeIf { it.isNotBlank() },
-                    ).joinToString("  •  ").ifBlank { "Truck Ledger Commercial Settlement Statement" }
+                    ).joinToString("  •  ").ifBlank { "RigLedger Commercial Settlement Statement" }
                     canvas.drawText(carrierMeta.take(78), MARGIN, 58f, whiteSub)
                     canvas.drawText("WEEKLY DRIVER SETTLEMENT & PAY STUB", MARGIN, 86f, amberBadgeText)
 
@@ -399,7 +399,7 @@ object DriverSettlementExporter {
                     canvas.drawText("Carrier Authorized Signature / Date", PAGE_WIDTH - MARGIN - 210f, sigY + 14f, mutedText)
 
                     canvas.drawText(
-                        "Generated with Truck Ledger  •  Keep for 1099 / Payroll & Truth-in-Leasing Records",
+                        "Generated with RigLedger  •  Keep for 1099 / Payroll & Truth-in-Leasing Records",
                         MARGIN,
                         PAGE_HEIGHT - 22f,
                         mutedText,

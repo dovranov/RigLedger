@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Truck Ledger</string>
+    <string name="app_name">RigLedger</string>
     <string name="tagline">Fleet &amp; Truck Expense Ledger</string>
     <string name="app_about_description">Developed by a truck driver with truckers in mind.</string>
     <string name="sign_in_with_google">Sign in with Google</string>
@@ -20,7 +20,7 @@
     <string name="demo_mode_menu_title">Demo Driver (Guest)</string>
     <string name="demo_mode_menu_subtitle">Demo Mode · Sample fleet</string>
     <string name="demo_mode_dialog_title">Demo Mode (Guest Session)</string>
-    <string name="demo_mode_dialog_body">You are exploring Truck Ledger with sample fleet data stored locally on this device. No account or password is required. Sign in with Google anytime to save your own fleet in the cloud.</string>
+    <string name="demo_mode_dialog_body">You are exploring RigLedger with sample fleet data stored locally on this device. No account or password is required. Sign in with Google anytime to save your own fleet in the cloud.</string>
     <string name="demo_mode_settings_subtitle">Exploring sample fleet locally — sign in with Google to save your real fleet to the cloud.</string>
     <string name="demo_mode_sign_in_or_exit">Sign In / Exit Demo</string>
     <string name="cd_demo_mode_indicator">Demo Mode active indicator</string>

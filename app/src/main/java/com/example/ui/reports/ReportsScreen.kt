@@ -152,7 +152,7 @@ fun ReportsScreen(
     val copyPlainSummary: () -> Unit = {
         val text = ReportExporter.buildPlainTextSummary(data, federalRatePercent)
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("Truck Ledger Tax & IFTA Report", text))
+        clipboard?.setPrimaryClip(ClipData.newPlainText("RigLedger Tax & IFTA Report", text))
         onShowMessage("Report summary copied to clipboard")
     }
 

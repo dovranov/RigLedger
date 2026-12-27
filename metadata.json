@@ -1,5 +1,5 @@
 {
-  "name": "Truck Ledger",
+  "name": "RigLedger",
   "description": "Developed by a truck driver with truckers in mind. Owner-operator trucking ledger for expenses, load profit, break-even CPM, MPG, IFTA fuel tracking, and tax prep.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

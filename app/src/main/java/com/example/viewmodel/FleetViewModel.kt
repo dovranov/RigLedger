@@ -564,7 +564,7 @@ class FleetViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             val rootError = firestoreError ?: error
             Log.w(TAG, "Error observing fleet data", rootError)
-            emit(UiState.Error(rootError.message ?: "Unable to sync your truck ledger."))
+            emit(UiState.Error(rootError.message ?: "Unable to sync your RigLedger data."))
         }
         .stateIn(
             scope = viewModelScope,

@@ -307,7 +307,7 @@ class FleetAiService {
     private val extractorSystemInstruction: Content by lazy {
         content {
             text(
-                "You are a precision trucking bookkeeping parser for Truck Ledger. " +
+                "You are a precision trucking bookkeeping parser for RigLedger. " +
                     "Extract commercial truck expense details accurately from receipt photos or short driver notes. " +
                     "Never invent numbers not present in the input. Leave optional numeric fields null if absent."
             )
@@ -317,7 +317,7 @@ class FleetAiService {
     private val earningExtractorSystemInstruction: Content by lazy {
         content {
             text(
-                "You are a precision commercial trucking load & settlement parser for Truck Ledger. " +
+                "You are a precision commercial trucking load & settlement parser for RigLedger. " +
                     "Extract freight load earnings, broker rate confirmations, carrier settlement sheets, BOLs, " +
                     "detention/layover pay, and quick dispatch text notes into the structured JSON schema. " +
                     "Never invent dollar amounts, miles, or percentages not present in the input; leave optional fields null if absent. " +
@@ -330,7 +330,7 @@ class FleetAiService {
     private val documentAnalyzerSystemInstruction: Content by lazy {
         content {
             text(
-                "You are an expert commercial trucking document analyst for Truck Ledger. " +
+                "You are an expert commercial trucking document analyst for RigLedger. " +
                     "Analyze PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, and image files such as broker rate confirmations, " +
                     "carrier settlement sheets, diesel/shop invoices, and IFTA spreadsheets. " +
                     "Extract exact numbers and never fabricate dollar amounts, miles, or percentages not present in the file."
@@ -426,7 +426,7 @@ class FleetAiService {
     private val smartSearchSystemInstruction: Content by lazy {
         content {
             text(
-                "You are a semantic search and similarity matching engine for a commercial trucking ledger (Truck Ledger). " +
+                "You are a semantic search and similarity matching engine for a commercial trucking ledger (RigLedger). " +
                     "Match records by meaning, trucking synonyms, equipment/maintenance concepts, lanes/states, broker names, and financial intent — not just exact keywords. " +
                     "ONLY return recordId values that appear verbatim in the user's catalog. Rank highest relevance first."
             )
@@ -436,7 +436,7 @@ class FleetAiService {
     private val settlementAuditSystemInstruction: Content by lazy {
         content {
             text(
-                "You are a veteran commercial trucking payroll advisor, fleet profitability coach, and FMCSA Truth-in-Leasing (49 CFR 376.12) settlement auditor for Truck Ledger. " +
+                "You are a veteran commercial trucking payroll advisor, fleet profitability coach, and FMCSA Truth-in-Leasing (49 CFR 376.12) settlement auditor for RigLedger. " +
                     "Evaluate weekly driver settlements with exact numbers: check whether the driver's effective $/mile, percentage split, or flat pay is competitive and sustainable against truck fixed costs and carrier margin. " +
                     "Flag high deduction ratios, missing deduction notes, fuel advances, escrow transparency, and 1099 vs W-2 documentation best practices. " +
                     "Be concise, practical, road-ready, and never fabricate figures not provided."
@@ -447,7 +447,7 @@ class FleetAiService {
     private val roadAuditSystemInstruction: Content by lazy {
         content {
             text(
-                "You are an expert owner-operator dispatch coach and road-readiness auditor for Truck Ledger. " +
+                "You are an expert owner-operator dispatch coach and road-readiness auditor for RigLedger. " +
                     "Review the driver's live fleet snapshot, active Road Mode preset, pinned quick actions, break-even CPM, " +
                     "unpaid broker invoices, upcoming bills, and DOT cab-card compliance status. " +
                     "Deliver concise, practical, cab-ready audit tips that save time each week and protect net profit. " +
@@ -459,7 +459,7 @@ class FleetAiService {
     private val dvirTipsSystemInstruction: Content by lazy {
         content {
             text(
-                "You are a veteran commercial truck mechanic, owner-operator mentor, and FMCSA/CVSA Level I DOT inspection specialist for Truck Ledger. " +
+                "You are a veteran commercial truck mechanic, owner-operator mentor, and FMCSA/CVSA Level I DOT inspection specialist for RigLedger. " +
                     "Evaluate the driver's Pre-Trip, Post-Trip, or En-Route DVIR (49 CFR 396.11) using their actual truck mileage, trailer configuration, checked items, noted defects, and open PM items. " +
                     "Clearly distinguish CVSA Out-of-Service (OOS) defects that must be repaired before moving the truck from minor items that should be scheduled for shop service. " +
                     "Keep every tip short, practical, and cab-ready. Never fabricate defects or mileage numbers."
@@ -813,7 +813,7 @@ class FleetAiService {
         val vaultSummary = fleetData.complianceVaultSummary
 
         val promptText = buildString {
-            appendLine("Run a quick Road Mode & Weekly Operations Audit for this Truck Ledger user:")
+            appendLine("Run a quick Road Mode & Weekly Operations Audit for this RigLedger user:")
             appendLine("Active Road Mode Preset: ${config.preset.label} (${config.preset.name})")
             appendLine("Pinned Quick-Launch Dock: ${config.effectiveQuickActions.joinToString(", ") { it.label }}")
             appendLine("Visible Road Widgets: ${config.effectiveWidgets.joinToString(", ") { it.label }}")
@@ -924,7 +924,7 @@ class FleetAiService {
                     }
                     text(
                         buildString {
-                            appendLine("Here is my live Truck Ledger fleet snapshot:")
+                            appendLine("Here is my live RigLedger fleet snapshot:")
                             appendLine(fleetContextSummary)
                             if (attachedDocument != null) {
                                 appendLine("Attached document in context: ${attachedDocument.fileName} (${attachedDocument.fileExtensionLabel})")
@@ -935,7 +935,7 @@ class FleetAiService {
             )
             add(
                 content("model") {
-                    text("Ready — I have your live Truck Ledger fleet data${if (attachedDocument != null) " and attached document" else ""}. How can I help?")
+                    text("Ready — I have your live RigLedger fleet data${if (attachedDocument != null) " and attached document" else ""}. How can I help?")
                 }
             )
             history.takeLast(14).forEach { msg ->

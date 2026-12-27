@@ -42,17 +42,17 @@ object ReportExporter {
 
             when (exportType) {
                 ReportExportType.PDF_SUMMARY -> {
-                    val outFile = File(reportsDir, "TruckLedger_Tax_PnL_IFTA_$slug.pdf")
+                    val outFile = File(reportsDir, "RigLedger_Tax_PnL_IFTA_$slug.pdf")
                     writePdfReport(outFile, data, federalTaxRatePercent)
                     outFile
                 }
                 ReportExportType.FULL_ACCOUNTING_CSV -> {
-                    val outFile = File(reportsDir, "TruckLedger_Accounting_$slug.csv")
+                    val outFile = File(reportsDir, "RigLedger_Accounting_$slug.csv")
                     outFile.writeText(buildFullAccountingCsv(data, federalTaxRatePercent))
                     outFile
                 }
                 ReportExportType.IFTA_FUEL_CSV -> {
-                    val outFile = File(reportsDir, "TruckLedger_IFTA_Fuel_$slug.csv")
+                    val outFile = File(reportsDir, "RigLedger_IFTA_Fuel_$slug.csv")
                     outFile.writeText(buildIftaCsv(data))
                     outFile
                 }
@@ -72,9 +72,9 @@ object ReportExporter {
         )
 
         val subject = when (exportType) {
-            ReportExportType.PDF_SUMMARY -> "Truck Ledger Tax, P&L & IFTA Report — ${data.periodDisplayLabel}"
-            ReportExportType.FULL_ACCOUNTING_CSV -> "Truck Ledger Accounting CSV — ${data.periodDisplayLabel}"
-            ReportExportType.IFTA_FUEL_CSV -> "Truck Ledger IFTA Fuel CSV — ${data.periodDisplayLabel}"
+            ReportExportType.PDF_SUMMARY -> "RigLedger Tax, P&L & IFTA Report — ${data.periodDisplayLabel}"
+            ReportExportType.FULL_ACCOUNTING_CSV -> "RigLedger Accounting CSV — ${data.periodDisplayLabel}"
+            ReportExportType.IFTA_FUEL_CSV -> "RigLedger IFTA Fuel CSV — ${data.periodDisplayLabel}"
         }
 
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -402,7 +402,7 @@ object ReportExporter {
 
         fun ensureSpace(neededHeight: Float) {
             if (y + neededHeight > pageHeight - 44f) {
-                canvas.drawText("Truck Ledger · Page $pageNumber", margin, pageHeight - 22f, mutedPaint)
+                canvas.drawText("RigLedger · Page $pageNumber", margin, pageHeight - 22f, mutedPaint)
                 document.finishPage(page)
                 pageNumber++
                 page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
@@ -430,7 +430,7 @@ object ReportExporter {
         // Top Asphalt Banner
         canvas.drawRoundRect(margin, y - 16f, contentRight, y + 48f, 10f, 10f, headerBgPaint)
         canvas.drawRect(margin, y + 44f, contentRight, y + 48f, accentPaint)
-        canvas.drawText("Truck Ledger — Tax, P&L & IFTA Report", margin + 16f, y + 10f, titlePaint)
+        canvas.drawText("RigLedger — Tax, P&L & IFTA Report", margin + 16f, y + 10f, titlePaint)
         val truckScope = data.selectedTruckId?.let { id ->
             data.trucks.firstOrNull { it.id == id }?.name
         } ?: "All Fleet"
@@ -541,12 +541,12 @@ object ReportExporter {
         ensureSpace(28f)
         y += 8f
         canvas.drawText(
-            "Note: Figures are compiled from logged Truck Ledger entries for CPA & IFTA preparation, not formal tax advice.",
+            "Note: Figures are compiled from logged RigLedger entries for CPA & IFTA preparation, not formal tax advice.",
             margin,
             y,
             mutedPaint,
         )
-        canvas.drawText("Truck Ledger · Page $pageNumber", margin, pageHeight - 22f, mutedPaint)
+        canvas.drawText("RigLedger · Page $pageNumber", margin, pageHeight - 22f, mutedPaint)
 
         document.finishPage(page)
         FileOutputStream(outFile).use { fos ->

@@ -226,7 +226,7 @@ object RoadBriefExporter {
 
                     // Footer
                     canvas.drawText(
-                        "Generated with Truck Ledger  •  Road Command & Tools Hub Brief",
+                        "Generated with RigLedger  •  Road Command & Tools Hub Brief",
                         MARGIN,
                         PAGE_HEIGHT - 24f,
                         mutedText,
@@ -236,7 +236,7 @@ object RoadBriefExporter {
 
                     val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
                     val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                    val outFile = File(reportsDir, "TruckLedger_RoadBrief_$stamp.pdf")
+                    val outFile = File(reportsDir, "RigLedger_RoadBrief_$stamp.pdf")
                     FileOutputStream(outFile).use { out -> pdf.writeTo(out) }
                     outFile
                 } finally {
@@ -253,7 +253,7 @@ object RoadBriefExporter {
                 putExtra(Intent.EXTRA_SUBJECT, "${carrierProfile.displayCompanyName} — Road Operations Brief")
                 putExtra(
                     Intent.EXTRA_TEXT,
-                    "Attached is my Truck Ledger Road Operations Brief (${config.preset.label} preset).",
+                    "Attached is my RigLedger Road Operations Brief (${config.preset.label} preset).",
                 )
                 clipData = ClipData.newRawUri(null, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

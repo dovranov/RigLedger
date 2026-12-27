@@ -421,7 +421,7 @@ object IftaCalculatorEngine {
     }
 
     /**
-     * Merges state-tagged diesel fuel purchases from Truck Ledger's expense ledger into
+     * Merges state-tagged diesel fuel purchases from RigLedger's expense ledger into
      * the existing interactive state rows while preserving user-entered miles & rate overrides.
      */
     fun mergeFuelLedgerStates(

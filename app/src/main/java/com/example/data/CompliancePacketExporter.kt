@@ -319,9 +319,9 @@ object CompliancePacketExporter {
 
                     val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
                     val fileName = if (roadsideOnly) {
-                        "TruckLedger_DOT_Roadside_Packet_$fileDate.pdf"
+                        "RigLedger_DOT_Roadside_Packet_$fileDate.pdf"
                     } else {
-                        "TruckLedger_Compliance_Vault_$fileDate.pdf"
+                        "RigLedger_Compliance_Vault_$fileDate.pdf"
                     }
                     val outFile = File(exportDir, fileName)
                     FileOutputStream(outFile).use { pdf.writeTo(it) }
@@ -344,7 +344,7 @@ object CompliancePacketExporter {
             textSize = 8f
         }
         canvas.drawText(
-            "Truck Ledger DOT Compliance Cab-Card Vault  •  $today",
+            "RigLedger DOT Compliance Cab-Card Vault  •  $today",
             MARGIN,
             PAGE_HEIGHT - 22f,
             footerPaint,

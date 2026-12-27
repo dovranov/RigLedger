@@ -153,7 +153,7 @@ internal fun TruckingCostHeroCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Sync,
-                        contentDescription = "Sync live Truck Ledger fleet costs",
+                        contentDescription = "Sync live RigLedger fleet costs",
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(Modifier.width(5.dp))

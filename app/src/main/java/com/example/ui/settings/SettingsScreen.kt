@@ -316,7 +316,7 @@ fun SettingsScreen(
             item {
                 SettingsSectionCard(
                     title = "Permissions & Privacy Controls",
-                    subtitle = "Truck Ledger follows zero-permission media and camera access for Google Play privacy.",
+                    subtitle = "RigLedger follows zero-permission media and camera access for Google Play privacy.",
                     icon = Icons.Rounded.Security,
                     iconTint = DieselEmerald,
                 ) {
@@ -756,7 +756,7 @@ private fun PrivacyPolicyDataSafetyDialog(
                 )
                 PrivacyDisclosureItem(
                     title = "3. Zero-Permission Camera & Media Access",
-                    body = "Truck Ledger uses Android's system Photo Picker, Storage Access Framework, and system camera handoff. The app never requests broad gallery, storage, or background location permissions.",
+                    body = "RigLedger uses Android's system Photo Picker, Storage Access Framework, and system camera handoff. The app never requests broad gallery, storage, or background location permissions.",
                 )
                 PrivacyDisclosureItem(
                     title = "4. AI Document Scanning (Optional)",
@@ -764,7 +764,7 @@ private fun PrivacyPolicyDataSafetyDialog(
                 )
                 PrivacyDisclosureItem(
                     title = "5. No Ads, No Data Brokers, Full Portability",
-                    body = "Truck Ledger contains zero ad SDKs and never sells driver or carrier financial data. You can export your full ledger as CSV or PDF at any time, delete individual entries, or sign out to clear local session access.",
+                    body = "RigLedger contains zero ad SDKs and never sells driver or carrier financial data. You can export your full ledger as CSV or PDF at any time, delete individual entries, or sign out to clear local session access.",
                 )
             }
         },

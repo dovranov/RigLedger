@@ -42,12 +42,12 @@ object IftaCalculatorExporter {
 
             when (format) {
                 IftaWorksheetExportFormat.PDF -> {
-                    val out = File(dir, "TruckLedger_IFTA_Worksheet_${slug}_$stamp.pdf")
+                    val out = File(dir, "RigLedger_IFTA_Worksheet_${slug}_$stamp.pdf")
                     writePdfWorksheet(out, summary, periodLabel, truckLabel, carrierName)
                     out
                 }
                 IftaWorksheetExportFormat.CSV -> {
-                    val out = File(dir, "TruckLedger_IFTA_Worksheet_${slug}_$stamp.csv")
+                    val out = File(dir, "RigLedger_IFTA_Worksheet_${slug}_$stamp.csv")
                     out.writeText(buildCsvWorksheet(summary, periodLabel, truckLabel, carrierName))
                     out
                 }
@@ -65,7 +65,7 @@ object IftaCalculatorExporter {
             file,
         )
 
-        val subject = "Truck Ledger IFTA Mileage & Fuel Tax Worksheet — $periodLabel"
+        val subject = "RigLedger IFTA Mileage & Fuel Tax Worksheet — $periodLabel"
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -89,7 +89,7 @@ object IftaCalculatorExporter {
         periodLabel: String,
         truckLabel: String,
     ): String = buildString {
-        appendLine("TRUCK LEDGER — IFTA STATE MILEAGE & FUEL TAX WORKSHEET")
+        appendLine("RIGLEDGER — IFTA STATE MILEAGE & FUEL TAX WORKSHEET")
         appendLine("Period: $periodLabel | Unit: $truckLabel")
         appendLine("--------------------------------------------------------")
         appendLine(
@@ -136,7 +136,7 @@ object IftaCalculatorExporter {
         carrierName: String,
     ): String = buildString {
         val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        appendLine("TRUCK LEDGER IFTA STATE MILEAGE AND FUEL TAX WORKSHEET")
+        appendLine("RIGLEDGER IFTA STATE MILEAGE AND FUEL TAX WORKSHEET")
         if (carrierName.isNotBlank()) {
             appendLine("Carrier,${csvEscape(carrierName)}")
         }
@@ -256,7 +256,7 @@ object IftaCalculatorExporter {
         // Header banner
         canvas.drawRect(0f, 0f, pageWidth.toFloat(), 88f, headerBgPaint)
         canvas.drawRect(0f, 84f, pageWidth.toFloat(), 88f, accentPaint)
-        canvas.drawText("TRUCK LEDGER — IFTA FUEL TAX WORKSHEET", margin, 36f, titlePaint)
+        canvas.drawText("RIGLEDGER — IFTA FUEL TAX WORKSHEET", margin, 36f, titlePaint)
         val carrierLine = listOfNotNull(
             carrierName.takeIf { it.isNotBlank() },
             "Period: $periodLabel",

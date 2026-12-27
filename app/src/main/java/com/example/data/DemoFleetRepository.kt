@@ -20,7 +20,7 @@ const val DEMO_EMAIL_SUBTITLE = "Demo Mode · Sample fleet (local only)"
  * Pre-seeded with realistic owner-operator trucking data (trucks, IFTA fuel fill-ups,
  * broker loads, recurring bills, PM/DOT alerts, cab-card compliance vault, DVIR logs,
  * weekly driver settlements, profit/tax reserves, and a driver profile) so prospective
- * users can explore and test every core Truck Ledger feature immediately without
+ * users can explore and test every core RigLedger feature immediately without
  * signing in or touching Firestore.
  */
 class DemoFleetRepository(
@@ -1590,7 +1590,7 @@ private fun buildDemoSeed(nowMillis: Long): DemoSeedData {
         fullName = "Jordan Vance",
         handleOrNickname = "LoneStar Hauler",
         phone = "(214) 555-0194",
-        email = "demo@truckledger.app",
+        email = "demo@rigledger.app",
         companyName = "Vance Freight Lines LLC",
         mcNumber = "MC-1482910",
         dotNumber = "3948120",
