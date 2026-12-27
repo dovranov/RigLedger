@@ -564,8 +564,11 @@ private fun DetentionClockTabContent(
     OutlinedTextField(
         value = customAmountText,
         onValueChange = {
-            customAmountText = it.filter { ch -> ch.isDigit() || ch == '.' }
-            validationError = null
+            val clean = it.filter { ch -> ch.isDigit() || ch == '.' }
+            if (clean.count { ch -> ch == '.' } <= 1) {
+                customAmountText = clean
+                validationError = null
+            }
         },
         label = { Text("Detention Amount Override ($)") },
         placeholder = {
@@ -595,7 +598,12 @@ private fun DetentionClockTabContent(
             activeTrucks.forEach { truck ->
                 FilterChip(
                     selected = selectedTruckId == truck.id,
-                    onClick = { selectedTruckId = truck.id },
+                    onClick = {
+                        selectedTruckId = truck.id
+                        if (timerState.hasActiveSession) {
+                            onUpdateTimerState(buildCurrentState().copy(truckId = truck.id))
+                        }
+                    },
                     shape = RoundedCornerShape(8.dp),
                     label = { Text(truck.name) },
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -778,8 +786,11 @@ private fun LayoverTabContent(
     OutlinedTextField(
         value = amountText,
         onValueChange = {
-            amountText = it.filter { ch -> ch.isDigit() || ch == '.' }
-            validationError = null
+            val clean = it.filter { ch -> ch.isDigit() || ch == '.' }
+            if (clean.count { ch -> ch == '.' } <= 1) {
+                amountText = clean
+                validationError = null
+            }
         },
         label = { Text("Layover Pay ($)") },
         singleLine = true,
@@ -1111,8 +1122,11 @@ private fun LumperTabContent(
         OutlinedTextField(
             value = amountText,
             onValueChange = {
-                amountText = it.filter { ch -> ch.isDigit() || ch == '.' }
-                validationError = null
+                val clean = it.filter { ch -> ch.isDigit() || ch == '.' }
+                if (clean.count { ch -> ch == '.' } <= 1) {
+                    amountText = clean
+                    validationError = null
+                }
             },
             label = { Text("Lumper Fee ($)") },
             placeholder = { Text("285.00") },

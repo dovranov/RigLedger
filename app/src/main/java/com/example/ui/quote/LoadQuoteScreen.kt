@@ -719,7 +719,7 @@ private fun LoadQuoteHeroCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Est. Net Profit · ${formatSignedRpm(evaluation.netProfitPerTotalMile)}/total mi · ${formatPercent(evaluation.netMarginPercent)} margin",
+                    text = "Est. Net Profit · ${formatSignedRpm(evaluation.netProfitPerTotalMile)}/total mi · ${formatSignedMarginPercent(evaluation.netMarginPercent)} margin",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFE2E8F0),
                 )
@@ -1683,3 +1683,16 @@ private fun formatSignedRpm(value: Double): String =
     } else {
         String.format(Locale.US, "-$%.2f", kotlin.math.abs(value))
     }
+
+private fun formatSignedMarginPercent(value: Double): String {
+    if (value.isNaN() || value.isInfinite()) return "0%"
+    val clamped = value.coerceIn(-999.9, 100.0)
+    val absVal = kotlin.math.abs(clamped)
+    val sign = if (clamped < -0.049) "-" else ""
+    val roundedInt = kotlin.math.round(absVal)
+    return if (kotlin.math.abs(absVal - roundedInt) < 0.05) {
+        "$sign${roundedInt.toInt()}%"
+    } else {
+        String.format(Locale.US, "%s%.1f%%", sign, absVal)
+    }
+}

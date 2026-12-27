@@ -195,8 +195,8 @@ fun computeBrokerLaneSummary(
             val daysUntilDue = terms - ageDays
             val isOverdue = ageDays > terms
             val bucket = when {
-                ageDays > 45 -> InvoiceAgingBucket.CRITICAL_45_PLUS
-                ageDays > terms -> InvoiceAgingBucket.OVERDUE_31_45
+                isOverdue && ageDays > maxOf(45, terms + 15) -> InvoiceAgingBucket.CRITICAL_45_PLUS
+                isOverdue -> InvoiceAgingBucket.OVERDUE_31_45
                 ageDays > 15 -> InvoiceAgingBucket.WATCH_16_30
                 else -> InvoiceAgingBucket.CURRENT_0_15
             }

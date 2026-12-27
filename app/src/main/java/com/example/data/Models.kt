@@ -499,10 +499,11 @@ fun formatSignedCurrency(cents: Long): String {
 }
 
 fun formatCompactCurrency(cents: Long): String {
-    val dollars = cents / 100.0
+    val sign = if (cents < 0L) "-" else ""
+    val absDollars = kotlin.math.abs(cents) / 100.0
     return when {
-        dollars >= 100_000.0 -> String.format(Locale.US, "$%.0fk", dollars / 1000.0)
-        dollars >= 10_000.0 -> String.format(Locale.US, "$%.1fk", dollars / 1000.0)
+        absDollars >= 100_000.0 -> String.format(Locale.US, "%s$%.0fk", sign, absDollars / 1000.0)
+        absDollars >= 10_000.0 -> String.format(Locale.US, "%s$%.1fk", sign, absDollars / 1000.0)
         else -> formatCurrency(cents)
     }
 }

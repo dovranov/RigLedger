@@ -226,8 +226,9 @@ fun computeDriverSettlementMath(
 fun defaultSettlementWeekRange(anchorMillis: Long = System.currentTimeMillis()): Pair<Long, Long> {
     val cal = Calendar.getInstance().apply {
         timeInMillis = anchorMillis
-        firstDayOfWeek = Calendar.MONDAY
-        set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+        val dow = get(Calendar.DAY_OF_WEEK)
+        val daysSinceMonday = if (dow == Calendar.SUNDAY) 6 else (dow - Calendar.MONDAY)
+        add(Calendar.DAY_OF_YEAR, -daysSinceMonday)
         set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
@@ -238,6 +239,7 @@ fun defaultSettlementWeekRange(anchorMillis: Long = System.currentTimeMillis()):
     cal.set(Calendar.HOUR_OF_DAY, 23)
     cal.set(Calendar.MINUTE, 59)
     cal.set(Calendar.SECOND, 59)
+    cal.set(Calendar.MILLISECOND, 999)
     val end = cal.timeInMillis
     return start to end
 }
@@ -256,6 +258,7 @@ fun shiftSettlementWeek(startMillis: Long, deltaWeeks: Int): Pair<Long, Long> {
     cal.set(Calendar.HOUR_OF_DAY, 23)
     cal.set(Calendar.MINUTE, 59)
     cal.set(Calendar.SECOND, 59)
+    cal.set(Calendar.MILLISECOND, 999)
     return newStart to cal.timeInMillis
 }
 

@@ -676,16 +676,18 @@ fun ExpressFuelStopSheet(
                     value = amountText,
                     onValueChange = { input ->
                         val clean = input.filter { it.isDigit() || it == '.' }
-                        amountText = clean
-                        validationError = null
-                        val newCents = parseDollarsToCents(clean)
-                        val gal = gallonsText.toDoubleOrNull()?.takeIf { it > 0.0 }
-                        val ppg = pricePerGallonText.toDoubleOrNull()?.takeIf { it > 0.0 }
-                        if (newCents != null && newCents > 0L) {
-                            if (gal != null) {
-                                pricePerGallonText = String.format(Locale.US, "%.3f", (newCents / 100.0) / gal)
-                            } else if (ppg != null) {
-                                gallonsText = String.format(Locale.US, "%.2f", (newCents / 100.0) / ppg)
+                        if (clean.count { it == '.' } <= 1) {
+                            amountText = clean
+                            validationError = null
+                            val newCents = parseDollarsToCents(clean)
+                            val gal = gallonsText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            val ppg = pricePerGallonText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            if (newCents != null && newCents > 0L) {
+                                if (gal != null) {
+                                    pricePerGallonText = String.format(Locale.US, "%.3f", (newCents / 100.0) / gal)
+                                } else if (ppg != null) {
+                                    gallonsText = String.format(Locale.US, "%.2f", (newCents / 100.0) / ppg)
+                                }
                             }
                         }
                     },
@@ -702,16 +704,18 @@ fun ExpressFuelStopSheet(
                     value = gallonsText,
                     onValueChange = { input ->
                         val clean = input.filter { it.isDigit() || it == '.' }
-                        gallonsText = clean
-                        validationError = null
-                        val gal = clean.toDoubleOrNull()?.takeIf { it > 0.0 }
-                        val cents = parseDollarsToCents(amountText)?.takeIf { it > 0L }
-                        val ppg = pricePerGallonText.toDoubleOrNull()?.takeIf { it > 0.0 }
-                        if (gal != null) {
-                            if (cents != null) {
-                                pricePerGallonText = String.format(Locale.US, "%.3f", (cents / 100.0) / gal)
-                            } else if (ppg != null) {
-                                amountText = formatDollarsInput((gal * ppg * 100.0).roundToLong())
+                        if (clean.count { it == '.' } <= 1) {
+                            gallonsText = clean
+                            validationError = null
+                            val gal = clean.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            val cents = parseDollarsToCents(amountText)?.takeIf { it > 0L }
+                            val ppg = pricePerGallonText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            if (gal != null) {
+                                if (cents != null) {
+                                    pricePerGallonText = String.format(Locale.US, "%.3f", (cents / 100.0) / gal)
+                                } else if (ppg != null) {
+                                    amountText = formatDollarsInput((gal * ppg * 100.0).roundToLong())
+                                }
                             }
                         }
                     },
@@ -728,16 +732,18 @@ fun ExpressFuelStopSheet(
                     value = pricePerGallonText,
                     onValueChange = { input ->
                         val clean = input.filter { it.isDigit() || it == '.' }
-                        pricePerGallonText = clean
-                        validationError = null
-                        val ppg = clean.toDoubleOrNull()?.takeIf { it > 0.0 }
-                        val gal = gallonsText.toDoubleOrNull()?.takeIf { it > 0.0 }
-                        val cents = parseDollarsToCents(amountText)?.takeIf { it > 0L }
-                        if (ppg != null) {
-                            if (gal != null) {
-                                amountText = formatDollarsInput((gal * ppg * 100.0).roundToLong())
-                            } else if (cents != null) {
-                                gallonsText = String.format(Locale.US, "%.2f", (cents / 100.0) / ppg)
+                        if (clean.count { it == '.' } <= 1) {
+                            pricePerGallonText = clean
+                            validationError = null
+                            val ppg = clean.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            val gal = gallonsText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            val cents = parseDollarsToCents(amountText)?.takeIf { it > 0L }
+                            if (ppg != null) {
+                                if (gal != null) {
+                                    amountText = formatDollarsInput((gal * ppg * 100.0).roundToLong())
+                                } else if (cents != null) {
+                                    gallonsText = String.format(Locale.US, "%.2f", (cents / 100.0) / ppg)
+                                }
                             }
                         }
                     },
@@ -937,7 +943,10 @@ fun ExpressFuelStopSheet(
                                 OutlinedTextField(
                                     value = customTaxRateText,
                                     onValueChange = { input ->
-                                        customTaxRateText = input.filter { it.isDigit() || it == '.' }
+                                        val clean = input.filter { it.isDigit() || it == '.' }
+                                        if (clean.count { it == '.' } <= 1) {
+                                            customTaxRateText = clean
+                                        }
                                     },
                                     label = { Text("Override ${tax.stateCode} Tax Rate ($/gal)") },
                                     placeholder = {
