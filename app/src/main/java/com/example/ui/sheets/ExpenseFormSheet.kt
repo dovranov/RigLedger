@@ -90,6 +90,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CabQuickCaptureHelpers
+import com.example.data.DuplicateExpenseDetector
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.FLEET_GENERAL_TRUCK_ID
@@ -136,6 +137,7 @@ fun ExpenseFormSheet(
     onDismiss: () -> Unit,
     onSave: (Expense, Boolean, Boolean) -> Unit,
     onDelete: (String) -> Unit,
+    existingExpenses: List<Expense> = emptyList(),
 ) {
     val isEdit = existingExpense != null
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1309,6 +1311,66 @@ fun ExpenseFormSheet(
             ) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
+                val liveDuplicateMatch = remember(
+                    existingExpenses,
+                    amountText,
+                    selectedCategory,
+                    vendor,
+                    title,
+                    expenseDateMillis,
+                    gallonsText,
+                    stateCode,
+                    existingExpense?.id,
+                ) {
+                    if (isEdit) {
+                        null
+                    } else {
+                        DuplicateExpenseDetector.findPotentialDuplicate(
+                            existingExpenses = existingExpenses,
+                            amountCents = parseDollarsToCents(amountText),
+                            category = selectedCategory,
+                            vendorOrTitle = vendor.ifBlank { title },
+                            dateMillis = expenseDateMillis,
+                            gallons = gallonsText.trim().toDoubleOrNull(),
+                            stateCode = stateCode.takeIf { it.isNotBlank() },
+                            excludeExpenseId = existingExpense?.id,
+                        )
+                    }
+                }
+                var duplicateConfirmed by remember(amountText, selectedCategory, vendor, title, expenseDateMillis) {
+                    mutableStateOf(false)
+                }
+
+                if (liveDuplicateMatch != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = WarningAmber.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, WarningAmber.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .testTag("expense_form_duplicate_warning"),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Possible Duplicate Expense",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Matches ${liveDuplicateMatch.summary}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
                 validationError?.let { err ->
                     Text(
                         text = err,
@@ -1320,7 +1382,11 @@ fun ExpenseFormSheet(
                 }
 
                 TactilePrimaryButton(
-                    text = if (isEdit) "Save Changes" else "Save Expense",
+                    text = when {
+                        isEdit -> "Save Changes"
+                        liveDuplicateMatch != null && duplicateConfirmed -> "Save Anyway"
+                        else -> "Save Expense"
+                    },
                     isLoading = isBusySaving,
                     loadingText = "Saving…",
                     onClick = {
@@ -1349,6 +1415,10 @@ fun ExpenseFormSheet(
                             }
                             odo != null && (odo < 0L || odo > 5_000_000L) -> {
                                 validationError = "Odometer must be between 0 and 5,000,000 miles."
+                            }
+                            liveDuplicateMatch != null && !duplicateConfirmed -> {
+                                duplicateConfirmed = true
+                                validationError = "Possible duplicate detected — tap 'Save Anyway' to confirm."
                             }
                             else -> {
                                 stateCodeError = null
@@ -1446,7 +1516,7 @@ fun ExpenseFormSheet(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Delete Expense?") },
-            text = { Text("Remove \"${existingExpense.title}\" from your fleet ledger? This cannot be undone.") },
+            text = { Text("Remove \"${existingExpense.title}\" from your fleet ledger? You can tap Undo right after deleting.") },
             confirmButton = {
                 Button(
                     onClick = {

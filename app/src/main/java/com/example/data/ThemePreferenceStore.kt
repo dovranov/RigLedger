@@ -490,6 +490,30 @@ class ThemePreferenceStore(context: Context) {
         }
     }
 
+    val activeTripStateFlow: Flow<ActiveTripState> = appContext.themePreferencesDataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs ->
+            ActiveTripEngine.decode(prefs[KEY_ACTIVE_TRIP_STATE])
+        }
+
+    suspend fun saveActiveTripState(state: ActiveTripState) {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_TRIP_STATE] = ActiveTripEngine.encode(state)
+        }
+    }
+
+    suspend fun clearActiveTripState() {
+        appContext.themePreferencesDataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_TRIP_STATE] = ""
+        }
+    }
+
     private companion object {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         val KEY_ACCENT_PALETTE = stringPreferencesKey("theme_accent_palette")
@@ -557,5 +581,6 @@ class ThemePreferenceStore(context: Context) {
         val KEY_QUICK_FUEL_CARD = stringPreferencesKey("quick_fuel_last_card")
         val KEY_QUICK_FUEL_STATE = stringPreferencesKey("quick_fuel_last_state")
         val KEY_QUICK_FUEL_AUTO_LOG = androidx.datastore.preferences.core.booleanPreferencesKey("quick_fuel_auto_log_ocr")
+        val KEY_ACTIVE_TRIP_STATE = stringPreferencesKey("active_trip_state_json")
     }
 }

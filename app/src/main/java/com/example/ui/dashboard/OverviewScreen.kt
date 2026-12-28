@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -63,6 +62,8 @@ import androidx.compose.ui.unit.sp
 import com.example.ai.AiChatRole
 import com.example.ai.AiHubTab
 import com.example.data.AccessorialDockTab
+import com.example.data.ActiveTripEngine
+import com.example.data.ActiveTripState
 import com.example.data.DetentionTimerState
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
@@ -82,10 +83,10 @@ import com.example.ui.components.FormulaBreakdownDialog
 import com.example.ui.components.FormulaBreakdownSpec
 import com.example.ui.components.FormulaInputRow
 import com.example.ui.components.MonthSelectorBar
+import com.example.ui.components.MonthlyExpenseCategoryBarChartCard
 import com.example.ui.components.MonthlyTrendChart
 import com.example.ui.components.PeriodScopeHeaderLabel
 import com.example.ui.components.SectionHeader
-import com.example.ui.components.SegmentedCategoryBar
 import com.example.ui.components.TruckFilterRow
 import com.example.ui.theme.AsphaltDeep
 import com.example.ui.theme.AsphaltElevated
@@ -143,10 +144,19 @@ fun OverviewScreen(
     onOpenExpressFuel: () -> Unit = { onQuickAddCategory(ExpenseCategory.FUEL) },
     onOpenAccessorialsDock: (AccessorialDockTab) -> Unit = {},
     onToggleDetentionClock: () -> Unit = {},
+    activeTripState: ActiveTripState = ActiveTripState(),
+    onStartActiveTrip: () -> Unit = {},
+    onScanRateConToStartTrip: () -> Unit = onStartActiveTrip,
+    onCrossTripState: () -> Unit = {},
+    onLogActiveTripFuel: () -> Unit = onOpenExpressFuel,
+    onManageActiveTrip: () -> Unit = {},
 ) {
     val visibleRoadWidgets = roadModeConfig.effectiveWidgets
     var showDeepAnalytics by rememberSaveable { mutableStateOf(false) }
     var activeFormulaSpec by remember { mutableStateOf<FormulaBreakdownSpec?>(null) }
+    val activeTripSummary = remember(activeTripState, data.expenses) {
+        ActiveTripEngine.computeLiveSummary(activeTripState, data.expenses)
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -155,7 +165,8 @@ fun OverviewScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp),
+                .widthIn(max = 760.dp)
+                .testTag("overview_lazy_list"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -182,6 +193,17 @@ fun OverviewScreen(
                         onOpenCustomize = onOpenCustomizeRoadMode,
                     )
                 }
+                item(key = "overview_active_trip_road") {
+                    ActiveTripCommandCard(
+                        trip = activeTripState,
+                        summary = activeTripSummary,
+                        onStartTrip = onStartActiveTrip,
+                        onScanRateConToStartTrip = onScanRateConToStartTrip,
+                        onCrossState = onCrossTripState,
+                        onLogTripFuel = onLogActiveTripFuel,
+                        onManageOrFinishTrip = onManageActiveTrip,
+                    )
+                }
             }
 
             // Compact single-row Period selector
@@ -197,80 +219,28 @@ fun OverviewScreen(
                 )
             }
 
-            // Fleet truck filter chips (only shown when managing 2+ trucks or actively filtered)
+            // When a haul is actively running, pin Active Trip right above monthly KPIs for zero-scroll cab access
+            if (!isRoadView && activeTripState.isActive) {
+                item(key = "overview_active_trip_live") {
+                    ActiveTripCommandCard(
+                        trip = activeTripState,
+                        summary = activeTripSummary,
+                        onStartTrip = onStartActiveTrip,
+                        onCrossState = onCrossTripState,
+                        onLogTripFuel = onLogActiveTripFuel,
+                        onManageOrFinishTrip = onManageActiveTrip,
+                    )
+                }
+            }
+
+            // Streamlined fleet truck filter chips (only shown when managing 2+ trucks or actively filtered)
             if (data.trucks.size > 1 || data.selectedTruckId != null) {
                 item(key = "truck_filter") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TruckFilterRow(
-                            trucks = data.trucks,
-                            selectedTruckId = data.selectedTruckId,
-                            onSelectTruck = onSelectTruckFilter,
-                        )
-                        val activeTruckSummaries = remember(data.truckSummaries) {
-                            data.truckSummaries.filter { !it.truck.archived }
-                        }
-                        val topUnit = remember(activeTruckSummaries) {
-                            activeTruckSummaries.maxByOrNull { it.periodNetProfitCents }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClick = onOpenFleet)
-                                .testTag("overview_open_fleet_pnl_button"),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Fleet & Per-Unit P&L (${activeTruckSummaries.size} rigs)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (topUnit != null) {
-                                        val cpmStr = topUnit.periodCostPerMile?.let {
-                                            String.format(Locale.US, " · $%.2f/mi", it)
-                                        }.orEmpty()
-                                        Text(
-                                            text = "Top: ${topUnit.truck.name} (${formatSignedCurrency(topUnit.periodNetProfitCents)}$cpmStr)",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "Compare",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = "Open Fleet and Per-Unit P&L",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    TruckFilterRow(
+                        trucks = data.trucks,
+                        selectedTruckId = data.selectedTruckId,
+                        onSelectTruck = onSelectTruckFilter,
+                    )
                 }
             }
 
@@ -287,27 +257,32 @@ fun OverviewScreen(
                 }
             }
 
-            // Cab Quick-Capture: 1-tap Fuel Stop OCR + Detention Clock / Layover / Lumper
+            // Idle Active Trip launchpad below Hero KPI when no trip is currently active
+            if (!isRoadView && !activeTripState.isActive) {
+                item(key = "overview_active_trip_idle") {
+                    ActiveTripCommandCard(
+                        trip = activeTripState,
+                        summary = activeTripSummary,
+                        onStartTrip = onStartActiveTrip,
+                        onScanRateConToStartTrip = onScanRateConToStartTrip,
+                        onCrossState = onCrossTripState,
+                        onLogTripFuel = onLogActiveTripFuel,
+                        onManageOrFinishTrip = onManageActiveTrip,
+                    )
+                }
+            }
+
+            // Unified Daily Cab Actions deck (1-Tap Fuel OCR, Detention Clock, Lumper, Layover + Road View toggle)
             item(key = "overview_cab_quick_capture") {
                 CabQuickCaptureStrip(
                     detentionTimerState = detentionTimerState,
                     onOpenExpressFuel = onOpenExpressFuel,
                     onOpenAccessorials = onOpenAccessorialsDock,
+                    showHeaderControls = !isRoadView,
+                    isRoadView = isRoadView,
+                    onToggleRoadView = onToggleRoadView,
+                    onOpenCustomizeRoadMode = onOpenCustomizeRoadMode,
                 )
-            }
-
-            // Compact Quick-Launch strip below the Hero card in standard Overview
-            if (!isRoadView) {
-                item(key = "overview_road_launch_banner") {
-                    OverviewRoadLaunchBanner(
-                        config = roadModeConfig,
-                        isRoadView = false,
-                        onToggleRoadView = onToggleRoadView,
-                        onQuickActionClick = onRoadQuickAction,
-                        onOpenToolsHub = onOpenToolsHub,
-                        onOpenCustomize = onOpenCustomizeRoadMode,
-                    )
-                }
             }
 
             // Proactive Needs Attention strip (surfaces only active issues/deadlines)
@@ -1147,67 +1122,15 @@ private fun UpcomingBillsAlertCard(
 
 @Composable
 private fun CategoryBreakdownCard(data: FleetUiData) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            SectionHeader(title = "Spending by Category")
-            Spacer(Modifier.height(12.dp))
-            SegmentedCategoryBar(breakdown = data.categoryBreakdown)
-            Spacer(Modifier.height(14.dp))
-
-            if (data.categoryBreakdown.isEmpty()) {
-                Text(
-                    text = "No expenses in this period yet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    data.categoryBreakdown.take(6).forEach { item ->
-                        val pct = (item.shareFraction * 100f).toInt()
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(item.category.accentColor),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = item.category.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "$pct%",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = formatCurrency(item.totalCents),
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    MonthlyExpenseCategoryBarChartCard(
+        breakdown = data.categoryBreakdown,
+        sixMonthTrend = data.sixMonthTrend,
+        periodMode = data.periodMode,
+        activeMonthKey = data.activeMonthKey,
+        selectedCategories = data.selectedCategories,
+        collapsible = false,
+        initiallyExpanded = true,
+    )
 }
 
 @Composable

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -211,8 +212,9 @@ fun ActiveDetentionLiveBanner(
 }
 
 /**
- * Cab-side 1-tap quick-capture strip for fuel receipt OCR and dock accessorials
- * (Detention Clock, Layover Pay, and Lumper Receipt + Broker Reimbursement).
+ * Unified cab-side 1-tap quick-capture deck for fuel receipt OCR, dock accessorials
+ * (Detention Clock, Layover Pay, and Lumper Receipt + Broker Reimbursement), and
+ * optional Road View / Customize header controls to keep Overview clutter-free.
  */
 @Composable
 fun CabQuickCaptureStrip(
@@ -220,6 +222,10 @@ fun CabQuickCaptureStrip(
     onOpenExpressFuel: () -> Unit,
     onOpenAccessorials: (AccessorialDockTab) -> Unit,
     modifier: Modifier = Modifier,
+    showHeaderControls: Boolean = false,
+    isRoadView: Boolean = false,
+    onToggleRoadView: ((Boolean) -> Unit)? = null,
+    onOpenCustomizeRoadMode: (() -> Unit)? = null,
 ) {
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(detentionTimerState.isRunning) {
@@ -245,9 +251,71 @@ fun CabQuickCaptureStrip(
     }
 
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("overview_cab_quick_deck"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (showHeaderControls) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Daily Cab Actions",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (onToggleRoadView != null) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isRoadView) {
+                                DieselEmerald.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onToggleRoadView(!isRoadView) }
+                                .testTag("road_banner_mode_pill"),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = if (isRoadView) "Road Mode" else "Road View",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isRoadView) DieselEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (onOpenCustomizeRoadMode != null) {
+                        IconButton(
+                            onClick = onOpenCustomizeRoadMode,
+                            modifier = Modifier.testTag("road_banner_customize_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Customize Road Mode",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

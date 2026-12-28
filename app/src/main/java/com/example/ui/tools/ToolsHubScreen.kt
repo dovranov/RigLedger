@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Star
@@ -63,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -219,7 +221,7 @@ fun ToolsHubScreen(
             HubToolItem(
                 routeKey = "scan_rate_con",
                 title = "Scan Rate Con",
-                subtitle = "AI photo / PDF auto-entry",
+                subtitle = "Photo / PDF straight to Active Trip",
                 icon = Icons.Rounded.DocumentScanner,
                 accent = DieselEmerald,
                 section = ToolHubSection.DAILY_CAB,
@@ -389,6 +391,19 @@ fun ToolsHubScreen(
         allTools.filter { it.routeKey in roadModeConfig.pinnedToolRoutes }
     }
     var selectedFilter by rememberSaveable { mutableStateOf(ToolsHubFilter.ALL) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val normalizedSearch = searchQuery.trim().lowercase()
+    val searchResults = remember(allTools, normalizedSearch) {
+        if (normalizedSearch.isBlank()) {
+            emptyList()
+        } else {
+            allTools.filter { tool ->
+                tool.title.lowercase().contains(normalizedSearch) ||
+                    tool.subtitle.lowercase().contains(normalizedSearch) ||
+                    tool.section.title.lowercase().contains(normalizedSearch)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -429,6 +444,86 @@ fun ToolsHubScreen(
                 }
             }
 
+            // Instant Quick-Jump Search Bar across all 18 trucking tools
+            item(key = "tools_hub_search_bar") {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it.take(40) },
+                    placeholder = { Text("Jump to tool (IFTA, DVIR, Rate Con, Brokers…)") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.testTag("tools_hub_search_clear"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear tool search",
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tools_hub_search_input"),
+                )
+            }
+
+            if (normalizedSearch.isNotBlank()) {
+                item(key = "tools_hub_search_results") {
+                    if (searchResults.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tools_hub_search_empty"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "No tools match \"$searchQuery\"",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedButton(onClick = { searchQuery = "" }) {
+                                    Text("Clear")
+                                }
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "MATCHING TOOLS (${searchResults.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            ToolsTwoColumnGrid(
+                                items = searchResults,
+                                pinnedRoutes = roadModeConfig.pinnedToolRoutes,
+                                onTogglePin = onTogglePinTool,
+                                tagPrefix = "hub_tool",
+                            )
+                        }
+                    }
+                }
+            } else {
             // Clean Section Filter Pills
             item(key = "tools_hub_filter_bar") {
                 Row(
@@ -571,6 +666,7 @@ fun ToolsHubScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

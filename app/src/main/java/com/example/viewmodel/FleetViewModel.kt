@@ -98,6 +98,7 @@ data class MonthlyTrendPoint(
     val monthKey: String,
     val totalCents: Long,
     val earningsCents: Long = 0L,
+    val categoryTotals: Map<ExpenseCategory, Long> = emptyMap(),
 )
 
 data class FuelStateBreakdownItem(
@@ -788,10 +789,16 @@ class FleetViewModel(
         val earningsByMonth = truckScopedEarnings.groupBy { monthKeyFromMillis(it.earningDateMillis) }
         val trend = (-5..0).map { offset ->
             val key = shiftMonthKey(anchorMonth, offset)
+            val monthExpenses = expensesByMonth[key].orEmpty()
+            val monthCategoryTotals = monthExpenses
+                .groupBy { it.categoryEnum }
+                .mapValues { (_, list) -> list.sumOf { it.amountCents } }
+                .filterValues { it > 0L }
             MonthlyTrendPoint(
                 monthKey = key,
-                totalCents = expensesByMonth[key]?.sumOf { it.amountCents } ?: 0L,
+                totalCents = monthExpenses.sumOf { it.amountCents },
                 earningsCents = earningsByMonth[key]?.sumOf { it.amountCents } ?: 0L,
+                categoryTotals = monthCategoryTotals,
             )
         }
 

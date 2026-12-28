@@ -72,6 +72,7 @@ import com.example.data.formatMonthLabel
 import com.example.ui.components.EmptyLedgerBanner
 import com.example.ui.components.ExpenseListCard
 import com.example.ui.components.MonthSelectorBar
+import com.example.ui.components.MonthlyExpenseCategoryBarChartCard
 import com.example.ui.components.PeriodScopeHeaderLabel
 import com.example.ui.components.TruckFilterRow
 import com.example.ui.theme.AsphaltDeep
@@ -155,6 +156,20 @@ fun ExpensesLedgerScreen(
                     shareOfPeriodPct = shareOfPeriodPct,
                     hasActiveFilters = hasActiveFilters,
                     onClearFilters = onClearFilters,
+                )
+            }
+
+            // Visual Monthly Expense Breakdown Bar Chart (By Category & 6-Month Stacked Trend)
+            item(key = "ledger_category_bar_chart") {
+                MonthlyExpenseCategoryBarChartCard(
+                    breakdown = data.categoryBreakdown,
+                    sixMonthTrend = data.sixMonthTrend,
+                    periodMode = data.periodMode,
+                    activeMonthKey = data.activeMonthKey,
+                    selectedCategories = data.selectedCategories,
+                    onToggleCategoryFilter = onToggleCategoryFilter,
+                    collapsible = true,
+                    initiallyExpanded = true,
                 )
             }
 

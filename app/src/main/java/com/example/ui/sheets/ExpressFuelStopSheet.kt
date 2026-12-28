@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.CabQuickCaptureHelpers
+import com.example.data.DuplicateExpenseDetector
 import com.example.data.Expense
 import com.example.data.ExpenseCategory
 import com.example.data.FLEET_GENERAL_TRUCK_ID
@@ -127,6 +129,7 @@ fun ExpressFuelStopSheet(
         stateCode: String?,
         toastSummary: String?,
     ) -> Unit,
+    existingExpenses: List<Expense> = emptyList(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -156,6 +159,9 @@ fun ExpressFuelStopSheet(
     var stateValidationError by remember { mutableStateOf<String?>(null) }
     var showTaxRateEditor by remember { mutableStateOf(false) }
     var hasAutoLoggedThisScan by remember { mutableStateOf(false) }
+    var duplicateConfirmed by remember(amountText, vendorText, gallonsText, stateCodeText) {
+        mutableStateOf(false)
+    }
 
     val selectedTruck = activeTrucks.firstOrNull { it.id == selectedTruckId }
 
@@ -346,12 +352,23 @@ fun ExpressFuelStopSheet(
             validationError = null
             onConsumeParseState()
 
-            // True 1-tap auto-log: when Auto-Log is enabled and OCR cleanly extracted
-            // total, gallons, and a valid 2-letter IFTA state, log automatically!
+            val ocrDuplicate = DuplicateExpenseDetector.findPotentialDuplicate(
+                existingExpenses = existingExpenses,
+                amountCents = resolvedCents,
+                category = ExpenseCategory.FUEL,
+                vendorOrTitle = resolvedVendor,
+                dateMillis = System.currentTimeMillis(),
+                gallons = resolvedGallons,
+                stateCode = effectiveState.takeIf { it.isNotBlank() },
+            )
+
+            // True 1-tap auto-log: when Auto-Log is enabled, OCR cleanly extracted
+            // total, gallons, and a valid 2-letter IFTA state, AND no duplicate exists, log automatically!
             if (
                 quickDefaults.autoLogCleanOcr &&
                 !hasAutoLoggedThisScan &&
                 !isSaving &&
+                ocrDuplicate == null &&
                 resolvedCents != null &&
                 resolvedCents > 0L &&
                 resolvedGallons != null &&
@@ -373,13 +390,38 @@ fun ExpressFuelStopSheet(
                     isAutoLogged = true,
                 )
             } else {
-                ocrStatusBanner = if (parsedValidState == null) {
-                    "OCR filled fuel receipt — confirm 2-letter IFTA state & Save"
-                } else {
-                    "OCR read gallons, $/gal & ${parsedValidState} tax — verify & Save"
+                ocrStatusBanner = when {
+                    ocrDuplicate != null -> "Possible duplicate receipt found — review warning before saving"
+                    parsedValidState == null -> "OCR filled fuel receipt — confirm 2-letter IFTA state & Save"
+                    else -> "OCR read gallons, $/gal & ${parsedValidState} tax — verify & Save"
                 }
             }
         }
+    }
+
+    val liveDuplicateMatch = remember(
+        existingExpenses,
+        parsedAmountCents,
+        parsedGallons,
+        effectivePpg,
+        vendorText,
+        stateCodeText,
+    ) {
+        val candidateCents = parsedAmountCents
+            ?: if (parsedGallons != null && effectivePpg != null) {
+                (parsedGallons * effectivePpg * 100.0).roundToLong()
+            } else {
+                null
+            }
+        DuplicateExpenseDetector.findPotentialDuplicate(
+            existingExpenses = existingExpenses,
+            amountCents = candidateCents,
+            category = ExpenseCategory.FUEL,
+            vendorOrTitle = vendorText,
+            dateMillis = System.currentTimeMillis(),
+            gallons = parsedGallons,
+            stateCode = stateCodeText.takeIf { it.isNotBlank() },
+        )
     }
 
     val receiptBitmap = rememberReceiptImageBitmap(receiptPhotoBase64)
@@ -1048,6 +1090,48 @@ fun ExpressFuelStopSheet(
                 }
             }
 
+            if (liveDuplicateMatch != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = WarningAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("express_fuel_duplicate_warning"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = "Duplicate receipt warning",
+                            tint = WarningAmber,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Possible Duplicate Receipt",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Matches ${liveDuplicateMatch.summary}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (!validationError.isNullOrBlank()) {
                 Text(
                     text = validationError.orEmpty(),
@@ -1058,7 +1142,7 @@ fun ExpressFuelStopSheet(
 
             // Primary Tactile Save CTA
             TactilePrimaryButton(
-                text = "Save Fuel Stop",
+                text = if (liveDuplicateMatch != null && duplicateConfirmed) "Save Anyway" else "Save Fuel Stop",
                 onClick = {
                     val cents = parseDollarsToCents(amountText)
                         ?: if (parsedGallons != null && effectivePpg != null) {
@@ -1073,6 +1157,11 @@ fun ExpressFuelStopSheet(
                     }
                     if (cleanState.isNotEmpty() && !IftaJurisdictionValidator.isValid(cleanState)) {
                         stateValidationError = "Use a 2-letter state like TX"
+                        return@TactilePrimaryButton
+                    }
+                    if (liveDuplicateMatch != null && !duplicateConfirmed) {
+                        duplicateConfirmed = true
+                        validationError = "Possible duplicate found — tap 'Save Anyway' to confirm this is a separate fill-up."
                         return@TactilePrimaryButton
                     }
                     buildFuelExpenseAndSave(

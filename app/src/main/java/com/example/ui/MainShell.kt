@@ -93,8 +93,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -149,9 +151,12 @@ import androidx.compose.material.icons.rounded.Person
 import com.example.R
 import com.example.ai.AiChatRole
 import com.example.ai.AiHubTab
+import com.example.ai.ParsedEarningDraft
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOutUser
 import com.example.data.AccessorialDockTab
+import com.example.data.ActiveTripEngine
+import com.example.data.ActiveTripState
 import com.example.data.AppSettingsPreferences
 import com.example.data.CarrierInvoiceProfile
 import com.example.data.ComplianceDoc
@@ -206,6 +211,8 @@ import com.example.ui.reserves.ReservesScreen
 import com.example.ui.search.GlobalSearchDialog
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.sheets.AccessorialsDockSheet
+import com.example.ui.sheets.ActiveTripSheet
+import com.example.ui.sheets.ActiveTripSheetTab
 import com.example.ui.sheets.BillFormSheet
 import com.example.ui.sheets.ComplianceDocFormSheet
 import com.example.ui.sheets.EarningFormSheet
@@ -356,6 +363,9 @@ fun MainShell(
     val quickFuelDefaults by prefStore.quickFuelDefaultsFlow.collectAsStateWithLifecycle(
         initialValue = QuickFuelDefaults(),
     )
+    val activeTripState by prefStore.activeTripStateFlow.collectAsStateWithLifecycle(
+        initialValue = ActiveTripState(),
+    )
     val loadedDriverProfile = (uiState as? UiState.Success)?.data?.driverProfile
     val headerAvatarBitmap = rememberReceiptImageBitmap(loadedDriverProfile?.photoBase64)
     val headerDriverName = loadedDriverProfile?.fullName?.takeIf { it.isNotBlank() }
@@ -383,8 +393,13 @@ fun MainShell(
     var showExpressFuelSheet by remember { mutableStateOf(false) }
     var expressFuelInitialReceiptBase64 by remember { mutableStateOf<String?>(null) }
     var expressFuelInitialCaptureError by remember { mutableStateOf<String?>(null) }
+    var expressFuelOverrideTruckId by remember { mutableStateOf<String?>(null) }
+    var expressFuelOverrideStateCode by remember { mutableStateOf<String?>(null) }
     var showAccessorialsSheet by remember { mutableStateOf(false) }
     var accessorialsInitialTab by remember { mutableStateOf(AccessorialDockTab.DETENTION) }
+    var showActiveTripSheet by remember { mutableStateOf(false) }
+    var activeTripInitialTab by remember { mutableStateOf(ActiveTripSheetTab.IFTA_STATES) }
+    var activeTripPrefillDraft by remember { mutableStateOf<ParsedEarningDraft?>(null) }
 
     var showExpenseSheet by remember { mutableStateOf(false) }
     var editingExpense by remember { mutableStateOf<Expense?>(null) }
@@ -396,9 +411,9 @@ fun MainShell(
     var presetEarningCategory by remember { mutableStateOf(EarningCategory.FREIGHT_LOAD) }
     var presetEarningTruckId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(earningParseState, showEarningSheet, appSettings.autoOpenScanSheet) {
+    LaunchedEffect(earningParseState, showEarningSheet, showActiveTripSheet, appSettings.autoOpenScanSheet) {
         val parsed = earningParseState as? EarningParseState.Success ?: return@LaunchedEffect
-        if (!showEarningSheet && appSettings.autoOpenScanSheet) {
+        if (!showEarningSheet && !showActiveTripSheet && appSettings.autoOpenScanSheet) {
             editingEarning = null
             presetEarningCategory = parsed.draft.category
             presetEarningTruckId = (uiState as? UiState.Success)?.data?.selectedTruckId
@@ -775,6 +790,33 @@ fun MainShell(
                             }
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                            if (activeTripState.isActive) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Active Trip · ${activeTripState.routeBadge}",
+                                            fontWeight = FontWeight.Bold,
+                                            color = com.example.ui.theme.DieselEmeraldDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Route,
+                                            contentDescription = null,
+                                            tint = com.example.ui.theme.DieselEmeraldDark,
+                                        )
+                                    },
+                                    onClick = {
+                                        showNavDropdown = false
+                                        activeTripInitialTab = ActiveTripSheetTab.IFTA_STATES
+                                        showActiveTripSheet = true
+                                    },
+                                    modifier = Modifier.testTag("nav_menu_active_trip"),
+                                )
+                            }
 
                             DropdownMenuItem(
                                 text = {
@@ -1360,6 +1402,29 @@ fun MainShell(
                                         }
                                         scope.launch { prefStore.saveDetentionTimerState(updated) }
                                     },
+                                    activeTripState = activeTripState,
+                                    onStartActiveTrip = {
+                                        activeTripInitialTab = ActiveTripSheetTab.IFTA_STATES
+                                        showActiveTripSheet = true
+                                    },
+                                    onScanRateConToStartTrip = {
+                                        aiViewModel.resetEarningParseState()
+                                        activeTripInitialTab = ActiveTripSheetTab.IFTA_STATES
+                                        showActiveTripSheet = true
+                                    },
+                                    onCrossTripState = {
+                                        activeTripInitialTab = ActiveTripSheetTab.IFTA_STATES
+                                        showActiveTripSheet = true
+                                    },
+                                    onLogActiveTripFuel = {
+                                        expressFuelOverrideTruckId = activeTripState.truckId ?: data.selectedTruckId
+                                        expressFuelOverrideStateCode = activeTripState.effectiveCurrentState.takeIf { it.isNotBlank() }
+                                        launchOneTapFuelCamera()
+                                    },
+                                    onManageActiveTrip = {
+                                        activeTripInitialTab = ActiveTripSheetTab.FINISH
+                                        showActiveTripSheet = true
+                                    },
                                 )
 
                                 MainTab.EXPENSES -> ExpensesLedgerScreen(
@@ -1479,7 +1544,15 @@ fun MainShell(
                                     onQuickLogFuel = { launchOneTapFuelCamera() },
                                     onQuickLogLoad = { openNewEarning(EarningCategory.FREIGHT_LOAD, data.selectedTruckId) },
                                     onQuickLogExpense = { openNewExpense(ExpenseCategory.OTHER, data.selectedTruckId) },
-                                    onOpenScanRateCon = { selectedTab = MainTab.EARNINGS },
+                                    onOpenScanRateCon = {
+                                        if (!activeTripState.isActive) {
+                                            aiViewModel.resetEarningParseState()
+                                            activeTripInitialTab = ActiveTripSheetTab.IFTA_STATES
+                                            showActiveTripSheet = true
+                                        } else {
+                                            selectedTab = MainTab.EARNINGS
+                                        }
+                                    },
                                     onOpenCostCalculator = {
                                         calculatorMode = CalculatorHubMode.COST_CPM
                                         selectedTab = MainTab.LOAD_QUOTE
@@ -2048,13 +2121,151 @@ fun MainShell(
                             }
 
                             // Sheets
-                            if (showExpressFuelSheet) {
-                                ExpressFuelStopSheet(
+                            if (showActiveTripSheet) {
+                                val liveTripSummary = remember(activeTripState, data.expenses) {
+                                    ActiveTripEngine.computeLiveSummary(activeTripState, data.expenses)
+                                }
+                                ActiveTripSheet(
+                                    trip = activeTripState,
+                                    summary = liveTripSummary,
                                     trucks = data.trucks,
                                     initialTruckId = data.selectedTruckId,
-                                    quickDefaults = quickFuelDefaults,
+                                    defaultDriverSplitPercent = appSettings.defaultDriverSplitPercent,
+                                    initialTab = activeTripInitialTab,
+                                    isSaving = isSaving,
+                                    earningParseState = earningParseState,
+                                    prefillDraft = activeTripPrefillDraft,
+                                    onConsumePrefillDraft = { activeTripPrefillDraft = null },
+                                    onScanRateConBitmap = aiViewModel::parseEarningImage,
+                                    onScanRateConDocument = aiViewModel::parseEarningDocument,
+                                    onQuickParseRateConNote = aiViewModel::parseEarningNote,
+                                    onConsumeRateConParseState = aiViewModel::resetEarningParseState,
+                                    onOpenIftaCalculator = {
+                                        showActiveTripSheet = false
+                                        selectedTab = MainTab.IFTA_CALCULATOR
+                                    },
+                                    onStartTrip = { startedTrip ->
+                                        scope.launch {
+                                            prefStore.saveActiveTripState(startedTrip)
+                                            aiViewModel.resetEarningParseState()
+                                            activeTripPrefillDraft = null
+                                            showActiveTripSheet = false
+                                            viewModel.showMessage("Active trip started (${startedTrip.routeBadge})")
+                                        }
+                                    },
+                                    onUpdateTrip = { updatedTrip ->
+                                        scope.launch {
+                                            prefStore.saveActiveTripState(updatedTrip)
+                                        }
+                                    },
+                                    onLogFuelForTrip = { tripTruckId, tripStateCode ->
+                                        showActiveTripSheet = false
+                                        expressFuelOverrideTruckId = tripTruckId ?: data.selectedTruckId
+                                        expressFuelOverrideStateCode = tripStateCode
+                                        expressFuelInitialReceiptBase64 = null
+                                        expressFuelInitialCaptureError = null
+                                        showExpressFuelSheet = true
+                                    },
+                                    onLogTripExpense = { tripTruckId ->
+                                        showActiveTripSheet = false
+                                        openNewExpense(ExpenseCategory.TOLLS_SCALES, tripTruckId ?: data.selectedTruckId)
+                                    },
+                                    onFinishAndSettleTrip = { tripToFinish, finishSummary, logEarning, syncIftaMiles, updateOdo ->
+                                        val finishCleanup: () -> Unit = {
+                                            scope.launch {
+                                                if (syncIftaMiles) {
+                                                    val mergedIfta = ActiveTripEngine.mergeTripMilesIntoIftaEntries(
+                                                        existingEntries = savedIftaEntries,
+                                                        trip = tripToFinish,
+                                                    )
+                                                    prefStore.saveIftaWorksheetEntries(mergedIfta)
+                                                }
+                                                prefStore.clearActiveTripState()
+                                                showActiveTripSheet = false
+                                                val doneParts = buildList {
+                                                    if (logEarning) add("load logged")
+                                                    if (syncIftaMiles) add("IFTA miles synced")
+                                                    if (updateOdo) add("odometer updated")
+                                                }
+                                                val summaryMsg = if (doneParts.isNotEmpty()) {
+                                                    "Trip settled: ${doneParts.joinToString(", ")}"
+                                                } else {
+                                                    "Active trip closed"
+                                                }
+                                                viewModel.showMessage(summaryMsg)
+                                            }
+                                        }
+
+                                        val maybeUpdateTruckOdo: () -> Unit = {
+                                            val truck = data.trucks.firstOrNull { it.id == tripToFinish.truckId }
+                                            val newOdo = tripToFinish.currentOdometerMiles
+                                            if (updateOdo && truck != null && newOdo != null && newOdo > truck.odometerMiles) {
+                                                viewModel.saveTruck(
+                                                    truck = truck.copy(odometerMiles = newOdo),
+                                                    isEdit = true,
+                                                ) {
+                                                    finishCleanup()
+                                                }
+                                            } else {
+                                                finishCleanup()
+                                            }
+                                        }
+
+                                        if (logEarning && tripToFinish.grossRateCents > 0L) {
+                                            val earning = ActiveTripEngine.buildSettlementEarning(
+                                                trip = tripToFinish,
+                                                summary = finishSummary,
+                                            )
+                                            viewModel.saveEarning(
+                                                earning = earning,
+                                                isEdit = false,
+                                            ) {
+                                                maybeUpdateTruckOdo()
+                                            }
+                                        } else {
+                                            maybeUpdateTruckOdo()
+                                        }
+                                    },
+                                    onDiscardTrip = {
+                                        val discardedTrip = activeTripState
+                                        scope.launch {
+                                            prefStore.clearActiveTripState()
+                                            showActiveTripSheet = false
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            val result = snackbarHostState.showSnackbar(
+                                                message = "Discarded active trip (${discardedTrip.routeBadge})",
+                                                actionLabel = "Undo",
+                                                duration = SnackbarDuration.Long,
+                                            )
+                                            if (result == SnackbarResult.ActionPerformed) {
+                                                prefStore.saveActiveTripState(discardedTrip)
+                                                viewModel.showMessage("Active trip restored")
+                                            }
+                                        }
+                                    },
+                                    onDismiss = {
+                                        aiViewModel.resetEarningParseState()
+                                        activeTripPrefillDraft = null
+                                        showActiveTripSheet = false
+                                    },
+                                )
+                            }
+
+                            if (showExpressFuelSheet) {
+                                val effectiveFuelDefaults = remember(quickFuelDefaults, expressFuelOverrideStateCode) {
+                                    if (!expressFuelOverrideStateCode.isNullOrBlank()) {
+                                        quickFuelDefaults.copy(lastStateCode = expressFuelOverrideStateCode)
+                                    } else {
+                                        quickFuelDefaults
+                                    }
+                                }
+                                ExpressFuelStopSheet(
+                                    trucks = data.trucks,
+                                    initialTruckId = expressFuelOverrideTruckId ?: data.selectedTruckId,
+                                    quickDefaults = effectiveFuelDefaults,
                                     isSaving = isSaving,
                                     receiptParseState = receiptParseState,
+                                    existingExpenses = data.expenses,
                                     initialReceiptBase64 = expressFuelInitialReceiptBase64,
                                     initialCaptureError = expressFuelInitialCaptureError,
                                     onToggleAutoLogOcr = { enabled ->
@@ -2066,6 +2277,8 @@ fun MainShell(
                                         aiViewModel.resetReceiptParseState()
                                         expressFuelInitialReceiptBase64 = null
                                         expressFuelInitialCaptureError = null
+                                        expressFuelOverrideTruckId = null
+                                        expressFuelOverrideStateCode = null
                                         showExpressFuelSheet = false
                                         openNewExpense(ExpenseCategory.FUEL, data.selectedTruckId)
                                     },
@@ -2073,6 +2286,8 @@ fun MainShell(
                                         aiViewModel.resetReceiptParseState()
                                         expressFuelInitialReceiptBase64 = null
                                         expressFuelInitialCaptureError = null
+                                        expressFuelOverrideTruckId = null
+                                        expressFuelOverrideStateCode = null
                                         showExpressFuelSheet = false
                                     },
                                     onSaveFuelStop = { expense, fuelCardProgram, stateCode, toastSummary ->
@@ -2087,6 +2302,8 @@ fun MainShell(
                                             aiViewModel.resetReceiptParseState()
                                             expressFuelInitialReceiptBase64 = null
                                             expressFuelInitialCaptureError = null
+                                            expressFuelOverrideTruckId = null
+                                            expressFuelOverrideStateCode = null
                                             showExpressFuelSheet = false
                                             viewModel.showMessage(toastSummary ?: "Fuel stop logged")
                                         }
@@ -2167,6 +2384,7 @@ fun MainShell(
                                     trucks = data.trucks,
                                     isSaving = isSaving,
                                     receiptParseState = receiptParseState,
+                                    existingExpenses = data.expenses,
                                     loadedReceiptBase64 = cachedEditReceipt,
                                     isLoadingReceipt = currentEdit?.id in loadingReceiptIds,
                                     onScanReceiptBitmap = { bitmap ->
@@ -2190,17 +2408,46 @@ fun MainShell(
                                         }
                                     },
                                     onDelete = { expenseId ->
+                                        val deletedSnapshot = (currentEdit ?: data.expenses.firstOrNull { it.id == expenseId })?.let { exp ->
+                                            if (cachedEditReceipt != null && exp.receiptPhotoBase64.isNullOrBlank()) {
+                                                exp.copy(receiptPhotoBase64 = cachedEditReceipt)
+                                            } else {
+                                                exp
+                                            }
+                                        }
                                         viewModel.deleteExpense(expenseId) {
                                             aiViewModel.resetReceiptParseState()
                                             showExpenseSheet = false
+                                            if (deletedSnapshot != null) {
+                                                viewModel.clearSnackbar()
+                                                scope.launch {
+                                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                                    val label = deletedSnapshot.title.ifBlank { deletedSnapshot.categoryEnum.label }
+                                                    val result = snackbarHostState.showSnackbar(
+                                                        message = "Deleted $label",
+                                                        actionLabel = "Undo",
+                                                        duration = SnackbarDuration.Long,
+                                                    )
+                                                    if (result == SnackbarResult.ActionPerformed) {
+                                                        viewModel.saveExpense(
+                                                            expense = deletedSnapshot,
+                                                            isEdit = false,
+                                                            receiptModified = !deletedSnapshot.receiptPhotoBase64.isNullOrBlank(),
+                                                        ) {
+                                                            viewModel.showMessage("Expense restored")
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     },
                                 )
                             }
 
                             if (showEarningSheet) {
+                                val currentEditEarning = editingEarning
                                 EarningFormSheet(
-                                    existingEarning = editingEarning,
+                                    existingEarning = currentEditEarning,
                                     initialCategory = presetEarningCategory,
                                     initialTruckId = presetEarningTruckId,
                                     trucks = data.trucks,
@@ -2223,13 +2470,62 @@ fun MainShell(
                                             aiViewModel.clearEarningDraft()
                                             aiViewModel.resetEarningParseState()
                                             showEarningSheet = false
+                                            if (!isEdit && !activeTripState.isActive && earning.categoryEnum == EarningCategory.FREIGHT_LOAD) {
+                                                viewModel.clearSnackbar()
+                                                scope.launch {
+                                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                                    val res = snackbarHostState.showSnackbar(
+                                                        message = "Load logged (${formatCurrency(earning.amountCents)})",
+                                                        actionLabel = "Track Trip",
+                                                        duration = SnackbarDuration.Long,
+                                                    )
+                                                    if (res == SnackbarResult.ActionPerformed) {
+                                                        activeTripPrefillDraft = ParsedEarningDraft(
+                                                            title = earning.title,
+                                                            amountCents = earning.amountCents,
+                                                            category = earning.categoryEnum,
+                                                            brokerOrClient = earning.brokerOrClient,
+                                                            loadNumber = earning.loadNumber,
+                                                            originState = earning.originState,
+                                                            destinationState = earning.destinationState,
+                                                            loadedMiles = earning.loadedMiles,
+                                                            driverSharePercent = earning.driverSharePercent,
+                                                            notes = earning.notes,
+                                                            status = earning.statusEnum,
+                                                        )
+                                                        activeTripInitialTab = ActiveTripSheetTab.IFTA_STATES
+                                                        showActiveTripSheet = true
+                                                    }
+                                                }
+                                            }
                                         }
                                     },
                                     onDelete = { earningId ->
+                                        val deletedSnapshot = currentEditEarning ?: data.earnings.firstOrNull { it.id == earningId }
                                         viewModel.deleteEarning(earningId) {
                                             aiViewModel.clearEarningDraft()
                                             aiViewModel.resetEarningParseState()
                                             showEarningSheet = false
+                                            if (deletedSnapshot != null) {
+                                                viewModel.clearSnackbar()
+                                                scope.launch {
+                                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                                    val label = deletedSnapshot.title.ifBlank { deletedSnapshot.categoryEnum.label }
+                                                    val result = snackbarHostState.showSnackbar(
+                                                        message = "Deleted $label",
+                                                        actionLabel = "Undo",
+                                                        duration = SnackbarDuration.Long,
+                                                    )
+                                                    if (result == SnackbarResult.ActionPerformed) {
+                                                        viewModel.saveEarning(
+                                                            earning = deletedSnapshot,
+                                                            isEdit = false,
+                                                        ) {
+                                                            viewModel.showMessage("Earning restored")
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     },
                                 )

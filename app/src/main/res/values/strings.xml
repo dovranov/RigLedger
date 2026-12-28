@@ -249,5 +249,21 @@
     <string name="settings_theme_high_contrast_title">High-Contrast / OLED Night Cab</string>
     <string name="settings_theme_high_contrast_subtitle">Pure black night surfaces and sharper card borders for highway glare.</string>
     <string name="settings_theme_reset_cta">Reset to Default Theme</string>
+
+    <string name="expense_chart_title">Expense Breakdown</string>
+    <string name="expense_chart_mode_category">By Category</string>
+    <string name="expense_chart_mode_stacked">6-Mo Trend</string>
+    <string name="expense_chart_filter_action">Filter</string>
+    <string name="expense_chart_filtered_action">Filtered</string>
+    <string name="expense_chart_empty_title">No expenses logged yet</string>
+    <string name="expense_chart_empty_subtitle">Log fuel, repairs, or tolls to see your visual category breakdown.</string>
+    <string name="expense_chart_other_bucket">Other</string>
+    <string name="cd_toggle_expense_chart">Expand or collapse expense breakdown bar chart</string>
+
+    <string name="active_trip_idle_title">Active Trip &amp; IFTA Miles</string>
+    <string name="active_trip_idle_subtitle">Track live load profit, linked fuel &amp; state crossings</string>
+    <string name="active_trip_start_cta">Start Active Trip</string>
+    <string name="active_trip_finish_cta">Finish &amp; Settle Trip</string>
+    <string name="cab_daily_actions_title">Daily Cab Actions</string>
 </resources>
 
