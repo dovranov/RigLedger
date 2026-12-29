@@ -265,5 +265,14 @@
     <string name="active_trip_start_cta">Start Active Trip</string>
     <string name="active_trip_finish_cta">Finish &amp; Settle Trip</string>
     <string name="cab_daily_actions_title">Daily Cab Actions</string>
+
+    <string name="settings_tester_invite_title">Internal Testing Invite</string>
+    <string name="settings_tester_invite_subtitle">Share the Google Play internal testing opt-in link with approved testers.</string>
+    <string name="settings_tester_invite_share_cta">Share Tester Invite</string>
+    <string name="settings_tester_invite_copy_cta">Copy Link</string>
+    <string name="settings_tester_invite_share_subject">Try RigLedger on Google Play</string>
+    <string name="settings_tester_invite_share_body">Join the RigLedger internal test on Google Play:\n%1$s</string>
+    <string name="settings_tester_invite_copied">Tester invite link copied to clipboard.</string>
+    <string name="settings_tester_invite_share_error">Unable to open share sheet on this device.</string>
 </resources>
 

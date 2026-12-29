@@ -1,5 +1,8 @@
 package com.example
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,6 +27,8 @@ import com.example.ai.ParsedExpenseDraft
 import com.example.data.AccessorialDockTab
 import com.example.data.ActiveTripEngine
 import com.example.data.ActiveTripState
+import com.example.data.AppSettingsPreferences
+import com.example.data.CarrierInvoiceProfile
 import com.example.data.DetentionTimerState
 import com.example.data.DriverProfile
 import com.example.data.DvirInspection
@@ -40,6 +45,7 @@ import com.example.data.QuickFuelDefaults
 import com.example.data.RoadModeConfig
 import com.example.data.SettlementStatus
 import com.example.data.StateCrossingResult
+import com.example.data.ThemeMode
 import com.example.data.Truck
 import com.example.data.computeDvirSummary
 import com.example.data.formatMonthLabel
@@ -49,6 +55,8 @@ import com.example.ui.earnings.EarningsScreen
 import com.example.ui.expenses.ExpensesLedgerScreen
 import com.example.ui.fuel.FuelCalculatorScreen
 import com.example.ui.quote.LoadQuoteScreen
+import com.example.ui.settings.PLAY_INTERNAL_TEST_INVITE_URL
+import com.example.ui.settings.SettingsScreen
 import com.example.ui.sheets.AccessorialsDockSheet
 import com.example.ui.sheets.ActiveTripSheet
 import com.example.ui.sheets.ActiveTripSheetTab
@@ -72,6 +80,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -1203,5 +1213,67 @@ class InteractiveUiFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("hub_tool_ifta_calc").performClick()
         composeTestRule.waitForIdle()
         assertTrue(openedIfta)
+    }
+
+    @Test
+    fun settingsScreen_shareAndCopyTesterInviteButtonsWorkAccurately() {
+        var shownMessage: String? = null
+        val app = RuntimeEnvironment.getApplication()
+
+        composeTestRule.setContent {
+            RigLedgerTheme(darkTheme = false) {
+                SettingsScreen(
+                    themeMode = ThemeMode.SYSTEM,
+                    isDarkTheme = false,
+                    onSelectThemeMode = {},
+                    isRoadModeOverview = false,
+                    onToggleRoadModeOverview = {},
+                    onOpenRoadModeCustomizer = {},
+                    appSettings = AppSettingsPreferences(),
+                    onUpdateAppSettings = {},
+                    carrierProfile = CarrierInvoiceProfile(),
+                    onUpdatePaymentTermsDays = {},
+                    driverProfile = DriverProfile(),
+                    userDisplayName = "Alex Driver",
+                    userEmail = "alex@rigledger.test",
+                    onOpenDriverProfile = {},
+                    onRequestSignOut = {},
+                    onShowMessage = { shownMessage = it },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Scroll to the Internal Testing Invite section
+        composeTestRule.onNodeWithTag("settings_screen_list")
+            .performScrollToNode(hasTestTag("settings_tester_invite_section"))
+        composeTestRule.waitForIdle()
+
+        // Copy Link puts exact Play Internal Testing URL onto clipboard and reports feedback
+        composeTestRule.onNodeWithTag("settings_copy_tester_invite_button").performClick()
+        composeTestRule.waitForIdle()
+
+        val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        assertEquals(
+            PLAY_INTERNAL_TEST_INVITE_URL,
+            clipboard.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
+        assertTrue(shownMessage.orEmpty().contains("copied", ignoreCase = true))
+
+        // Share Tester Invite launches Android chooser wrapping ACTION_SEND with the invite URL
+        composeTestRule.onNodeWithTag("settings_share_tester_invite_button").performClick()
+        composeTestRule.waitForIdle()
+
+        val launchedIntent = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull(launchedIntent)
+        assertEquals(Intent.ACTION_CHOOSER, launchedIntent.action)
+        @Suppress("DEPRECATION")
+        val targetIntent = launchedIntent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        assertNotNull(targetIntent)
+        assertEquals(Intent.ACTION_SEND, targetIntent?.action)
+        assertTrue(
+            targetIntent?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                .contains(PLAY_INTERNAL_TEST_INVITE_URL),
+        )
     }
 }
